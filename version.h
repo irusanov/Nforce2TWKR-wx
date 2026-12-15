@@ -17,13 +17,13 @@ namespace AutoVersion{
 	static const long MAJOR  = 1;
 	static const long MINOR  = 2;
 	static const long BUILD  = 2;
-	static const long REVISION  = 80;
+	static const long REVISION  = 81;
 
 	//Miscellaneous Version Types
-	static const long BUILDS_COUNT  = 1365;
-	#define RC_FILEVERSION 1,2,2,80
-	#define RC_FILEVERSION_STRING "1, 2, 2, 80\0"
-	static const char FULLVERSION_STRING [] = "1.2.2.80";
+	static const long BUILDS_COUNT  = 1367;
+	#define RC_FILEVERSION 1,2,2,81
+	#define RC_FILEVERSION_STRING "1, 2, 2, 81\0"
+	static const char FULLVERSION_STRING [] = "1.2.2.81";
 
 	//These values are to keep track of your versioning state, don't modify them.
 	static const long BUILD_HISTORY  = 12;
