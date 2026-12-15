@@ -91,14 +91,20 @@ void Registers::WriteTimings(const struct timing_def_t* table, int size, bool do
         combo = static_cast<TTimingComboBox *>(wxFrame::FindWindowByName(name));
 
         if (combo != nullptr && combo != 0 && ((TTimingComboBox *)combo)->IsChanged()) {
-            // Skip if timing requires a custom write
-            if (combo->IsCustomValue()) {
-                continue;
-            }
-
             def = Utils::GetDefByName(table, size, name);
             bits = def.bits;
-            value = combo->GetSelection();
+
+            // Custom value lists (TREF, latency timers) hold the register value itself
+            // as the item text, the others use the item index
+            if (combo->IsCustomValue()) {
+                int custom = combo->GetValue();
+                if (custom < 0) {
+                    continue;
+                }
+                value = static_cast<unsigned int>(custom);
+            } else {
+                value = combo->GetSelection();
+            }
 
             if (doubled) {
                 value = (value << 4) | value;

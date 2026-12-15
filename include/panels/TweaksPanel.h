@@ -1,0 +1,75 @@
+#ifndef TWEAKSPANEL_H
+#define TWEAKSPANEL_H
+
+// "Control" tab: CPU voltage (ATXP1), K7 MSR tweaks and raw MSR values
+
+#include <vector>
+#include "wx/wx.h"
+#include "Cpu.h"
+#include "components/TReadonlyTextBox.h"
+#include "../../utils/Atxp1.h"
+
+#define TWEAKS_PANEL_ROW_SPACING 2
+
+// A single MSR bit exposed as a checkbox (same idea as MsrDef in RTWKR)
+struct msr_bit_def_t {
+    unsigned int msr;
+    int bit;                // 0-63, bits 32-63 are in EDX
+    const char* label;
+    const char* tooltip;
+    bool inverted;          // checkbox is checked when the bit is 0
+    // Returns true if the bit can be changed on this CPU with the current register value
+    bool (*isSupported)(const cpu_info_t& cpuInfo, unsigned long eax, unsigned long edx);
+};
+
+// MSR shown as raw value
+struct msr_reg_def_t {
+    unsigned int msr;
+    const char* name;
+};
+
+class TweaksPanel : public wxPanel {
+public:
+    TweaksPanel(wxWindow* parent, Cpu* cpu);
+
+    // Re-read hardware values and update the controls
+    void RefreshData();
+
+    // Write changed values. Returns false if a write failed.
+    bool Apply();
+
+private:
+    struct tweak_control_t {
+        const msr_bit_def_t* def;
+        wxCheckBox* checkBox;
+        bool savedState;
+        bool supported;
+    };
+
+    Cpu* cpuReference;
+    bool isK7;
+    std::vector<tweak_control_t> tweaks;
+    std::vector<TReadonlyTextBox*> registerBoxes;
+
+    // CPU voltage through the ATXP1 voltage controller (same method as 8rdavcore)
+    Atxp1 atxp1;
+    int savedVcoreSelection;
+    wxStaticText* textVoltageStatus;
+    wxChoice* choiceVcore;
+    TReadonlyTextBox* textCpuVid;
+    TReadonlyTextBox* textFidVidStatus;
+
+    void AddControls();
+    void AddVoltageControls(wxSizer* mainSizer);
+    void RefreshVoltage();
+    bool ApplyVoltage();
+    void UpdateHighlight(tweak_control_t& tweak);
+    void SetChangedFont(wxWindow* window, bool changed);
+    void OnCheckBoxClick(wxCommandEvent& event);
+    void OnVcoreChange(wxCommandEvent& event);
+
+    static bool ReadMsr(unsigned int msr, unsigned long& eax, unsigned long& edx);
+    static bool GetBit(unsigned long eax, unsigned long edx, int bit);
+};
+
+#endif // TWEAKSPANEL_H

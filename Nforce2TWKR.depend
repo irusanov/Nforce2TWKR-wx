@@ -3021,7 +3021,7 @@
 	<wx/app.h>
 	<windows.h>
 
-1791341497 c:\git\nforce2twkr-wx\nforce2twkrmain.h
+1791350554 c:\git\nforce2twkr-wx\nforce2twkrmain.h
 	<string>
 	"Constants.h"
 	"Types.h"
@@ -3036,6 +3036,7 @@
 	"panels/DramPanel.h"
 	"panels/InfoPanel.h"
 	"panels/ChipsetPanel.h"
+	"panels/TweaksPanel.h"
 
 1707934918 c:\git\nforce2twkr-wx\utils\utils.h
 	<windows.h>
@@ -3054,9 +3055,9 @@
 1706132287 c:\git\nforce2twkr-wx\libs\olsapiinitdef.h
 	<windows.h>
 
-1706189669 c:\git\nforce2twkr-wx\utils\queryperformance.h
+1791342933 c:\git\nforce2twkr-wx\utils\queryperformance.h
 
-1706189669 c:\git\nforce2twkr-wx\utils\cpudetection.h
+1791341896 c:\git\nforce2twkr-wx\utils\cpudetection.h
 	<algorithm>
 	<string>
 	<cctype>
@@ -3065,7 +3066,7 @@
 
 1706133948 c:\git\nforce2twkr-wx\constants.h
 
-1791341497 source:c:\git\nforce2twkr-wx\nforce2twkrmain.cpp
+1791350554 source:c:\git\nforce2twkr-wx\nforce2twkrmain.cpp
 	<windows.h>
 	"Nforce2TWKRMain.h"
 	<wx/aboutdlg.h>
@@ -3085,10 +3086,10 @@
 
 1706132287 c:\git\nforce2twkr-wx\libs\olsdef.h
 
-1706135887 source:c:\git\nforce2twkr-wx\resource.rc
+1791342133 source:c:\git\nforce2twkr-wx\resource.rc
 	"wx/msw/wx.rc"
 
-1707792684 source:c:\git\nforce2twkr-wx\utils\nforce2pll.cpp
+1791342932 source:c:\git\nforce2twkr-wx\utils\nforce2pll.cpp
 	<math.h>
 	"Utils.h"
 	"Nforce2Pll.h"
@@ -3099,7 +3100,7 @@
 	"Constants.h"
 	"ols/OlsApiInitExt.h"
 
-1791341497 c:\git\nforce2twkr-wx\version.h
+1791343981 c:\git\nforce2twkr-wx\version.h
 
 1587560968 c:\git\legacy\cb-legacy-dev_v18nov2023\codeblocks\wxwidgets-3.0.5\include\wx\notebook.h
 	"wx/defs.h"
@@ -3191,7 +3192,7 @@
 	"../utils/Nforce2Pll.h"
 	"../utils/QueryPerformance.h"
 
-1791340181 source:c:\git\nforce2twkr-wx\src\cpu.cpp
+1791342950 source:c:\git\nforce2twkr-wx\src\cpu.cpp
 	<math.h>
 	"Cpu.h"
 	"ols/OlsApiInitExt.h"
@@ -3294,10 +3295,10 @@
 	"components/TAdvancedEdit.h"
 	"components/TTimingComboBox.h"
 
-1791341497 source:c:\git\nforce2twkr-wx\src\appsettings.cpp
+1791342929 source:c:\git\nforce2twkr-wx\src\appsettings.cpp
 	"AppSettings.h"
 
-1708026774 source:c:\git\nforce2twkr-wx\utils\profilesmanager.cpp
+1791342933 source:c:\git\nforce2twkr-wx\utils\profilesmanager.cpp
 	"ProfilesManager.h"
 	"Constants.h"
 
@@ -3309,14 +3310,14 @@
 1706230294 source:c:\git\nforce2twkr-wx\src\profilepreloadwindow.cpp
 	"dialogs/ProfilePreloadWindow.h"
 
-1708026453 c:\git\nforce2twkr-wx\include\dialogs\profilepreloadwindow.h
+1791342928 c:\git\nforce2twkr-wx\include\dialogs\profilepreloadwindow.h
 	"ProfileWindowBase.h"
 
 1706673400 c:\git\nforce2twkr-wx\include\dialogs\settingswindow.h
 	<wx/wx.h>
 	"AppSettings.h"
 
-1708035972 source:c:\git\nforce2twkr-wx\src\dialogs\profilepreloadwindow.cpp
+1791342930 source:c:\git\nforce2twkr-wx\src\dialogs\profilepreloadwindow.cpp
 	"dialogs/ProfilePreloadWindow.h"
 
 1707939580 source:c:\git\nforce2twkr-wx\src\dialogs\settingswindow.cpp
@@ -3376,7 +3377,7 @@
 	"dialogs/ProfilePreloadWindow.h"
 	"dialogs/ValidationBotWindow.h"
 
-1791341497 source:c:\git\nforce2twkr-wx\src\panels\drampanel.cpp
+1791342931 source:c:\git\nforce2twkr-wx\src\panels\drampanel.cpp
 	"panels/DramPanel.h"
 	"Constants.h"
 	<wx/gbsizer.h>
@@ -3391,32 +3392,32 @@
 	"components/TAdvancedEdit.h"
 	"components/TTimingComboBox.h"
 
-1791341896 source:c:\git\nforce2twkr-wx\src\panels\infopanel.cpp
+1791342932 source:c:\git\nforce2twkr-wx\src\panels\infopanel.cpp
 	"InfoPanel.h"
 	"components/TReadonlyTextBox.h"
 
-1708035972 c:\git\nforce2twkr-wx\include\panels\infopanel.h
+1791342929 c:\git\nforce2twkr-wx\include\panels\infopanel.h
 	"wx/wx.h"
 	"Cpu.h"
 
 1587560968 c:\git\legacy\cb-legacy-dev_v18nov2023\codeblocks\wxwidgets-3.0.5\include\wx\gbsizer.h
 	"wx/sizer.h"
 
-1791341497 c:\git\nforce2twkr-wx\include\panels\chipsetpanel.h
+1791342929 c:\git\nforce2twkr-wx\include\panels\chipsetpanel.h
 	"Constants.h"
 	"Cpu.h"
 	"components/TTimingComboBox.h"
 	"components/TReadonlyTextBox.h"
 	"wx/wx.h"
 
-1791341497 source:c:\git\nforce2twkr-wx\src\panels\chipsetpanel.cpp
+1791342931 source:c:\git\nforce2twkr-wx\src\panels\chipsetpanel.cpp
 	"ChipsetPanel.h"
 	"../../utils/Nforce2Pll.h"
 
 1708026781 c:\git\nforce2twkr-wx\include\components\tadvancededit.h
 	<wx/wx.h>
 
-1791341497 c:\git\nforce2twkr-wx\include\components\ttimingcombobox.h
+1791342928 c:\git\nforce2twkr-wx\include\components\ttimingcombobox.h
 	<wx/wx.h>
 	<wx/odcombo.h>
 	"../../utils/Utils.h"
@@ -3444,7 +3445,7 @@
 	"wx/wx.h"
 	"../utils/Utils.h"
 
-1791341497 source:c:\git\nforce2twkr-wx\src\registers.cpp
+1791342930 source:c:\git\nforce2twkr-wx\src\registers.cpp
 	"Registers.h"
 	"Constants.h"
 	"components/TTimingComboBox.h"
@@ -6567,4 +6568,24 @@
 1587560968 c:\git\legacy\cb-legacy-dev_v18nov2023\codeblocks\wxwidgets-3.0.5\include\wx\display.h
 	"wx/dynarray.h"
 	"wx/vidmode.h"
+
+1791350048 c:\git\nforce2twkr-wx\include\panels\tweakspanel.h
+	<vector>
+	"wx/wx.h"
+	"Cpu.h"
+	"components/TReadonlyTextBox.h"
+	"../../utils/Atxp1.h"
+
+1791350047 c:\git\nforce2twkr-wx\utils\atxp1.h
+	<windows.h>
+
+1791350048 source:c:\git\nforce2twkr-wx\src\panels\tweakspanel.cpp
+	"TweaksPanel.h"
+	"Constants.h"
+	"ols/OlsApiInitExt.h"
+	"../../utils/Utils.h"
+
+1791350047 source:c:\git\nforce2twkr-wx\utils\atxp1.cpp
+	"Atxp1.h"
+	"ols/OlsApiInitExt.h"
 

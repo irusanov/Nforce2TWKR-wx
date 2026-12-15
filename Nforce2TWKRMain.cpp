@@ -105,7 +105,7 @@ void AppTrayIcon::OnMenuExit(wxCommandEvent& event) {
     m_frame->Close(true);
 }
 
-Nforce2TWKRFrame::Nforce2TWKRFrame(wxWindow* parent, wxWindowID id): cpu(NULL), currentPageIndex(-1) {
+Nforce2TWKRFrame::Nforce2TWKRFrame(wxWindow* parent, wxWindowID id): cpu(NULL), currentPageIndex(-1), isClosing(false) {
     if(!InitOpenLibSys(&m_hOpenLibSys)) {
         wxMessageBox(_T("Error initializing OpenLibSys"), _T("Error"), wxOK_DEFAULT | wxICON_ERROR);
         exit(-1);
@@ -159,10 +159,12 @@ Nforce2TWKRFrame::Nforce2TWKRFrame(wxWindow* parent, wxWindowID id): cpu(NULL), 
 
     dramPanel = new DramPanel(mainTabs);
     chipsetPanel = new ChipsetPanel(mainTabs, cpu);
+    tweaksPanel = new TweaksPanel(mainTabs, cpu);
     infoPanel = new InfoPanel(mainTabs, cpu);
 
     mainTabs->AddPage(dramPanel, _T("DRAM"), true);
     mainTabs->AddPage(chipsetPanel, _T("Chipset"));
+    mainTabs->AddPage(tweaksPanel, _T("CPU"));
     mainTabs->AddPage(infoPanel, _T("Info"));
 
     // Set mainTabs as the main sizer for the frame
@@ -223,9 +225,16 @@ Nforce2TWKRFrame::Nforce2TWKRFrame(wxWindow* parent, wxWindowID id): cpu(NULL), 
 }
 
 Nforce2TWKRFrame::~Nforce2TWKRFrame() {
+    isClosing = true;
     settings.Save();
     trayIcon->Destroy();
+
+    // Destroy the tabs first: they use cpu and WinRing0, and destroying the notebook
+    // can still send page change events
+    DestroyChildren();
+
     delete cpu;
+    cpu = NULL;
     DeinitOpenLibSys(&m_hOpenLibSys);
 }
 
@@ -271,6 +280,7 @@ void Nforce2TWKRFrame::OnMove(wxMoveEvent& event) {
 
 void Nforce2TWKRFrame::OnClose(wxCloseEvent& event) {
     StoreWindowPosition();
+    isClosing = true;
     event.Skip();
 }
 
@@ -344,25 +354,32 @@ void Nforce2TWKRFrame::OnAbout(wxCommandEvent& WXUNUSED(event)) {
 }
 
 void Nforce2TWKRFrame::OnRefreshButtonClick(wxCommandEvent& event) {
+    if (isClosing) {
+        return;
+    }
 
-    switch(currentPageIndex) {
-    case 0:
+    wxWindow* page = mainTabs->GetCurrentPage();
+
+    if (page == dramPanel) {
         RefreshDramTimings();
-        break;
-    case 1:
+    } else if (page == chipsetPanel) {
         RefreshChipsetTimings();
         chipsetPanel->RefreshData();
-        break;
-    case 2:
+    } else if (page == tweaksPanel) {
+        tweaksPanel->RefreshData();
+    } else if (page == infoPanel) {
         infoPanel->RefreshData();
-        break;
-    default:
-        ;
     }
 }
 
 void Nforce2TWKRFrame::OnApplyButtonClick(wxCommandEvent& event) {
-    if (currentPageIndex == 0) {
+    if (isClosing) {
+        return;
+    }
+
+    wxWindow* page = mainTabs->GetCurrentPage();
+
+    if (page == dramPanel) {
         Registers::WriteTimings(timingDefs, COUNT_OF(timingDefs), false);
         Registers::WriteTimings(doubledTimingDefs, COUNT_OF(doubledTimingDefs), true);
         Registers::WriteRomsipValues(romsipDefs, COUNT_OF(romsipDefs));
@@ -371,7 +388,7 @@ void Nforce2TWKRFrame::OnApplyButtonClick(wxCommandEvent& event) {
         RefreshDramTimings();
     }
 
-    if (currentPageIndex == 1) {
+    if (page == chipsetPanel) {
         Registers::WriteTimings(chipsetTimingDefs, COUNT_OF(chipsetTimingDefs), false);
         Registers::WriteTimings(s2kTimings, COUNT_OF(s2kTimings), false);
         Registers::WriteBusDisconnect();
@@ -384,13 +401,29 @@ void Nforce2TWKRFrame::OnApplyButtonClick(wxCommandEvent& event) {
         RefreshChipsetTimings();
         chipsetPanel->RefreshData();
     }
+
+    if (page == tweaksPanel) {
+        tweaksPanel->Apply();
+    }
 }
 
 void Nforce2TWKRFrame::OnPageChanged(wxBookCtrlEvent& event) {
+    if (isClosing) {
+        return;
+    }
+
     currentPageIndex = event.GetSelection();
 
-    if (currentPageIndex == 2) {
+    if (currentPageIndex < 0 || currentPageIndex >= static_cast<int>(mainTabs->GetPageCount())) {
+        return;
+    }
+
+    wxWindow* page = mainTabs->GetPage(currentPageIndex);
+
+    if (page == infoPanel) {
         infoPanel->RefreshData();
+    } else if (page == tweaksPanel) {
+        tweaksPanel->RefreshData();
     }
 }
 

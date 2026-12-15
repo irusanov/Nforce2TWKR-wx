@@ -24,6 +24,7 @@
 					<Add option="-DwxUSE_UNICODE=0" />
 					<Add option="-DNDEBUG" />
 					<Add option="-DwxDEBUG_LEVEL=0" />
+					<Add option="-D_DEBUG" />
 					<Add directory="$(#wx30)/include" />
 					<Add directory="$(#wx30)/lib/gcc_lib/msw" />
 					<Add directory="include" />
@@ -37,6 +38,7 @@
 				</ResourceCompiler>
 				<Linker>
 					<Add option="-m32" />
+					<Add option="-Wl,-Map=bin/Release/Nforce2TWKR.map" />
 					<Add option="-mthreads" />
 					<Add library="libwxmsw30.a" />
 					<Add library="libwxpng.a" />
@@ -90,6 +92,7 @@
 		<Unit filename="include/panels/ChipsetPanel.h" />
 		<Unit filename="include/panels/DramPanel.h" />
 		<Unit filename="include/panels/InfoPanel.h" />
+		<Unit filename="include/panels/TweaksPanel.h" />
 		<Unit filename="obj/Release/resource.res">
 			<Option target="&lt;{~None~}&gt;" />
 		</Unit>
@@ -110,7 +113,10 @@
 		<Unit filename="src/panels/ChipsetPanel.cpp" />
 		<Unit filename="src/panels/DramPanel.cpp" />
 		<Unit filename="src/panels/InfoPanel.cpp" />
+		<Unit filename="src/panels/TweaksPanel.cpp" />
 		<Unit filename="utils/AppSettings.h" />
+		<Unit filename="utils/Atxp1.cpp" />
+		<Unit filename="utils/Atxp1.h" />
 		<Unit filename="utils/CPUDetection.h" />
 		<Unit filename="utils/Nforce2Pll.cpp" />
 		<Unit filename="utils/Nforce2Pll.h" />

@@ -1,5 +1,39 @@
 #include "ChipsetPanel.h"
 #include "../../utils/Nforce2Pll.h"
+#include <wx/bmpbuttn.h>
+#include <wx/image.h>
+#include <wx/settings.h>
+#include <cmath>
+
+// Solid triangle bitmap in the given colour, transparent elsewhere.
+static wxBitmap MakeArrowBitmap(bool pointLeft, const wxColour& colour) {
+    const int w = 6;
+    const int h = 11;
+    wxImage image(w, h);
+    image.InitAlpha();
+
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            // distance from the tip: 0 at the tip, w - 1 at the flat side
+            int d = pointLeft ? x : (w - 1 - x);
+            double half = d * (h / 2.0) / (w - 1);
+            bool inside = fabs((y + 0.5) - h / 2.0) <= half + 0.5;
+
+            image.SetRGB(x, y, colour.Red(), colour.Green(), colour.Blue());
+            image.SetAlpha(x, y, inside ? 255 : 0);
+        }
+    }
+
+    return wxBitmap(image);
+}
+
+static wxButton* CreateArrowButton(wxWindow* parent, bool pointLeft) {
+    wxBitmapButton* button = new wxBitmapButton(parent, wxID_ANY,
+        MakeArrowBitmap(pointLeft, wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT)),
+        wxDefaultPosition, wxSize(18, 18));
+    button->SetBitmapDisabled(MakeArrowBitmap(pointLeft, wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT)));
+    return button;
+}
 
 ChipsetPanel::ChipsetPanel(wxWindow* parent, Cpu* cpu)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL, wxPanelNameStr),
@@ -38,13 +72,13 @@ void ChipsetPanel::AddControls() {
     gridSizerGeneral->Add(new TTimingComboBox(this, _T("AGPSBA"), "", wxSize(76, 21), 0, 1, true, booleanChoicesArray), 0, wxEXPAND | wxLEFT | wxRIGHT, 5);
 
     gridSizerGeneral->Add(new wxStaticText(this, wxID_ANY, _("AGP Ctrl Latency")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 5);
-    gridSizerGeneral->Add(new TTimingComboBox(this, _T("AGPControllerLatency"), "", wxSize(76, 21), 0, 1, true, latencyChoicesArray), 0, wxEXPAND | wxLEFT | wxRIGHT, 5);
+    gridSizerGeneral->Add(new TTimingComboBox(this, _T("AGPControllerLatency"), "", wxSize(76, 21), 0, 1, true, latencyChoicesArray, true), 0, wxEXPAND | wxLEFT | wxRIGHT, 5);
 
     gridSizerGeneral->Add(new wxStaticText(this, wxID_ANY, _("AGP Bus Latency")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 5);
-    gridSizerGeneral->Add(new TTimingComboBox(this, _T("AGPBusLatency"), "", wxSize(76, 21), 0, 1, true, latencyChoicesArray), 0, wxEXPAND | wxLEFT | wxRIGHT, 5);
+    gridSizerGeneral->Add(new TTimingComboBox(this, _T("AGPBusLatency"), "", wxSize(76, 21), 0, 1, true, latencyChoicesArray, true), 0, wxEXPAND | wxLEFT | wxRIGHT, 5);
 
     gridSizerGeneral->Add(new wxStaticText(this, wxID_ANY, _("PCI Latency Timer")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 5);
-    gridSizerGeneral->Add(new TTimingComboBox(this, _T("PCILatencyTimer"), "", wxSize(76, 21), 0, 1, true, Utils::ConvertToWxArrayString(pciLatencyChoices)), 0, wxEXPAND | wxLEFT | wxRIGHT, 5);
+    gridSizerGeneral->Add(new TTimingComboBox(this, _T("PCILatencyTimer"), "", wxSize(76, 21), 0, 1, true, Utils::ConvertToWxArrayString(pciLatencyChoices), true), 0, wxEXPAND | wxLEFT | wxRIGHT, 5);
 
     generalGroupSizer->Add(gridSizerGeneral, 1, wxEXPAND | wxBOTTOM, 5);
 
@@ -101,14 +135,11 @@ void ChipsetPanel::AddControls() {
     pllSlider = new wxSlider(this, wxID_ANY, -1, NFORCE2_MIN_FSB, NFORCE2_MAX_FSB);
     pllSliderValue = new TReadonlyTextBox(this, wxEmptyString, 84, _T("PllSliderValue"));
 
-    buttonPllPrev = new wxButton(this, wxID_ANY, _T("3"), wxDefaultPosition, wxSize(18, 18));
-    wxFont btnFont = buttonPllPrev->GetFont();
-    btnFont.SetFaceName(_T("Webdings"));
-    btnFont.SetPointSize(10);
-    buttonPllPrev->SetFont(btnFont);
-
-    buttonPllNext = new wxButton(this, wxID_ANY, _T("4"), wxDefaultPosition, wxSize(18, 18));
-    buttonPllNext->SetFont(btnFont);
+    // The arrows are drawn bitmaps, not Webdings glyphs: that font is not always usable
+    // (the ANSI build maps it to the system code page, so on non-English systems the
+    // buttons showed plain "3" and "4")
+    buttonPllPrev = CreateArrowButton(this, true);
+    buttonPllNext = CreateArrowButton(this, false);
 
     s1->Add(pllSlider, 1, wxEXPAND | wxALL, 0);
     s1->Add(buttonPllPrev, 0);
@@ -125,14 +156,8 @@ void ChipsetPanel::AddControls() {
     pciSlider = new wxSlider(this, wxID_ANY, -1, 36, 200);
     pciSliderValue = new TReadonlyTextBox(this, wxEmptyString, 84, _T("PciSliderValue"));
 
-    buttonPciPrev = new wxButton(this, wxID_ANY, _T("3"), wxDefaultPosition, wxSize(18, 18));
-    //wxFont btnFont = buttonPciPrev->GetFont();
-    //btnFont.SetFaceName(_T("Webdings"));
-    //btnFont.SetPointSize(10);
-    buttonPciPrev->SetFont(btnFont);
-
-    buttonPciNext = new wxButton(this, wxID_ANY, _T("4"), wxDefaultPosition, wxSize(18, 18));
-    buttonPciNext->SetFont(btnFont);
+    buttonPciPrev = CreateArrowButton(this, true);
+    buttonPciNext = CreateArrowButton(this, false);
 
     s2->Add(pciSlider, 1, wxEXPAND | wxALL, 0);
     s2->Add(buttonPciPrev, 0);

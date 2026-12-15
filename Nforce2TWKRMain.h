@@ -26,6 +26,7 @@ using namespace std;
 #include "panels/DramPanel.h"
 #include "panels/InfoPanel.h"
 #include "panels/ChipsetPanel.h"
+#include "panels/TweaksPanel.h"
 
 class Nforce2TWKRFrame;
 
@@ -62,6 +63,8 @@ public:
 
 private:
     int currentPageIndex;
+    // Set while closing, page/refresh events must not touch the hardware anymore
+    bool isClosing;
 
     //(Handlers(Nforce2TWKRFrame)
     void OnQuit(wxCommandEvent& event);
@@ -99,6 +102,7 @@ private:
     wxStatusBar* statusBar;
     wxPanel* dramPanel;
     ChipsetPanel* chipsetPanel;
+    TweaksPanel* tweaksPanel;
     InfoPanel* infoPanel;
     wxNotebook* mainTabs;
     TAdvancedEdit* advancedEdit;
