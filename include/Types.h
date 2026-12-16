@@ -72,6 +72,17 @@ struct cpu_info_t {
     man_id_t manID;
 };
 
+// A per-DIMM drive strength or slew rate: one 4-bit value written to both nibbles of every
+// listed byte (offset) of every listed register; the first register and offset are read back.
+struct dimm_drive_def_t {
+    string name;
+    unsigned int fn;
+    unsigned int regs[3];
+    int regCount;
+    unsigned int offsets[2];
+    int offsetCount;
+};
+
 struct control_def_t {
     string name;
     string label;

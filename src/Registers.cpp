@@ -119,6 +119,39 @@ void Registers::WriteTimings(const struct timing_def_t* table, int size, bool do
     }
 }
 
+void Registers::ReadDimmDrive(const struct dimm_drive_def_t* table, int size) {
+    for (int i = 0; i < size; i++) {
+        TTimingComboBox* combo = static_cast<TTimingComboBox *>(wxFrame::FindWindowByName(table[i].name));
+
+        if (combo != nullptr) {
+            unsigned int pciAddress = Utils::MakePciAddress(0, 0, table[i].fn, table[i].regs[0]);
+            unsigned int regValue = Utils::ReadPciReg(pciAddress);
+            combo->SetValue(Utils::GetBits(regValue, table[i].offsets[0], 4));
+        }
+    }
+}
+
+void Registers::WriteDimmDrive(const struct dimm_drive_def_t* table, int size) {
+    for (int i = 0; i < size; i++) {
+        TTimingComboBox* combo = static_cast<TTimingComboBox *>(wxFrame::FindWindowByName(table[i].name));
+
+        if (combo != nullptr && combo->IsChanged()) {
+            unsigned int value = combo->GetSelection();
+            value = (value << 4) | value;   // both nibbles
+
+            for (int r = 0; r < table[i].regCount; r++) {
+                unsigned int pciAddress = Utils::MakePciAddress(0, 0, table[i].fn, table[i].regs[r]);
+                unsigned int regValue = Utils::ReadPciReg(pciAddress);
+
+                for (int o = 0; o < table[i].offsetCount; o++) {
+                    regValue = Utils::SetBits(regValue, table[i].offsets[o], 8, value);
+                }
+                Utils::WritePciReg(pciAddress, regValue);
+            }
+        }
+    }
+}
+
 void Registers::WriteBurstMode(const struct timing_def_t* table, int size) {
     string name = "BurstMode";
     timing_def_t def;

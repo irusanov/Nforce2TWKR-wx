@@ -103,17 +103,23 @@ const timing_def_t timingDefs[] = {
     { "FsbDramRatio",           0,  0,  3, 0x7C,  0,  8 },
 };
 
-const timing_def_t doubledTimingDefs[] = {
-    { "DIMM0DrvStrA",           0,  0,  4, 0x64,  8,  4 },
-    { "DIMM1DrvStrA",           0,  0,  4, 0x64, 24,  4 },
-    { "DIMM2DrvStrA",           0,  0,  4, 0x7C,  8,  4 },
-    { "DIMM0DrvStrB",           0,  0,  4, 0x70,  8,  4 },
-    { "DIMM1DrvStrB",           0,  0,  4, 0x70, 24,  4 },
-    { "DIMM2DrvStrB",           0,  0,  4, 0x80,  8,  4 },
-
-    { "DIMM0SlewRate",          0,  0,  4, 0x64,  0,  4 },
-    { "DIMM1SlewRate",          0,  0,  4, 0x64, 16,  4 },
-    { "DIMM2SlewRate",          0,  0,  4, 0x7C,  0,  4 },
+// DRAM drive strength and slew rate per DIMM (D0F4), mapped as DFI LanParty N24LDC31 programs them;
+// stock NF7 v27 and AN7 v19 memory init write the same registers (460h/464h/468h/47Ch).
+// "A" is the data pad group DFI exposes per DIMM. "B" (70h/80h) is a second strength/slew pair the stock BIOS sets
+// per memory clock (99FF at 100-166 MHz, 44AA at 200 MHz); 80h follows 70h, so it is probably the shared
+// address/command pads rather than a per-DIMM setting. DFI sets 70h/80h to fixed 11CC when overridden.
+// Control names are unchanged so existing profiles still load.
+const dimm_drive_def_t dimmDriveDefs[] = {
+    // name,              fn, registers,             n, byte offsets, n
+    { "DIMM0DrvStrA",      4, { 0x64, 0x60, 0x68 },  3, {  8 },      1 },   // B0: byte 1
+    { "DIMM1DrvStrA",      4, { 0x64, 0x60, 0x68 },  3, { 24 },      1 },   // B1: byte 3
+    { "DIMM2DrvStrA",      4, { 0x7C },              1, {  8, 24 },  2 },   // A0: bytes 1 and 3
+    { "DIMM0DrvStrB",      4, { 0x70 },              1, {  8 },      1 },   // B pads, channel B: 70h byte 1
+    { "DIMM1DrvStrB",      4, { 0x70 },              1, { 24 },      1 },   // B pads, channel B: 70h byte 3
+    { "DIMM2DrvStrB",      4, { 0x80 },              1, {  8 },      1 },   // B pads, channel A: 80h byte 1
+    { "DIMM0SlewRate",     4, { 0x64, 0x60, 0x68 },  3, {  0 },      1 },   // B0: byte 0
+    { "DIMM1SlewRate",     4, { 0x64, 0x60, 0x68 },  3, { 16 },      1 },   // B1: byte 2
+    { "DIMM2SlewRate",     4, { 0x7C },              1, {  0, 16 },  2 },   // A0: bytes 0 and 2
 };
 
 const timing_def_t chipsetTimingDefs[] = {

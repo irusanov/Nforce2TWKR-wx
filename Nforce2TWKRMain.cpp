@@ -323,7 +323,7 @@ void Nforce2TWKRFrame::RestoreFromTray() {
 
 void Nforce2TWKRFrame::RefreshDramTimings() {
     Registers::ReadTimings(timingDefs, COUNT_OF(timingDefs));
-    Registers::ReadTimings(doubledTimingDefs, COUNT_OF(doubledTimingDefs));
+    Registers::ReadDimmDrive(dimmDriveDefs, COUNT_OF(dimmDriveDefs));
     Registers::ReadRomsipValues(romsipDefs, COUNT_OF(romsipDefs));
 }
 
@@ -381,7 +381,7 @@ void Nforce2TWKRFrame::OnApplyButtonClick(wxCommandEvent& event) {
 
     if (page == dramPanel) {
         Registers::WriteTimings(timingDefs, COUNT_OF(timingDefs), false);
-        Registers::WriteTimings(doubledTimingDefs, COUNT_OF(doubledTimingDefs), true);
+        Registers::WriteDimmDrive(dimmDriveDefs, COUNT_OF(dimmDriveDefs));
         Registers::WriteRomsipValues(romsipDefs, COUNT_OF(romsipDefs));
         Registers::WriteBurstMode(timingDefs, COUNT_OF(timingDefs));
         Registers::WriteDriveStrengthMode(timingDefs, COUNT_OF(timingDefs));

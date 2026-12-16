@@ -10,6 +10,8 @@ public:
     static void ReadTimings(const struct timing_def_t* table, int size);
     static void ReadRomsipValues(const struct timing_def_t* table, int size);
     static void WriteTimings(const struct timing_def_t* table, int size, bool doubled);
+    static void ReadDimmDrive(const struct dimm_drive_def_t* table, int size);
+    static void WriteDimmDrive(const struct dimm_drive_def_t* table, int size);
     static void WriteBurstMode(const struct timing_def_t* table, int size);
     static void WriteDriveStrengthMode(const struct timing_def_t* table, int size);
     static void WriteBusDisconnect();
