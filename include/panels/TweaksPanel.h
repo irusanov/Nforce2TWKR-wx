@@ -61,7 +61,8 @@ private:
     TReadonlyTextBox* textFidVidStatus;
 
     // On-the-fly multiplier (FID) change through FID_VID_CTL (mobile K7 with FID control)
-    bool fidControlSupported;
+    bool fidControlSupported;        // group enabled (any K7 CPU)
+    bool fidControlFlag;             // CPUID 0x80000007 EDX[1], informational only
     std::vector<int> targetFids;     // FID code for each choiceTargetFid item
     TReadonlyTextBox* textFidCurrent;
     TReadonlyTextBox* textFidStart;
