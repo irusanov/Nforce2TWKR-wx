@@ -5,6 +5,7 @@
 
 #include <vector>
 #include "wx/wx.h"
+#include "wx/spinctrl.h"
 #include "Cpu.h"
 #include "components/TReadonlyTextBox.h"
 #include "../../utils/Atxp1.h"
@@ -59,10 +60,24 @@ private:
     TReadonlyTextBox* textCpuVid;
     TReadonlyTextBox* textFidVidStatus;
 
+    // On-the-fly multiplier (FID) change through FID_VID_CTL (mobile K7 with FID control)
+    bool fidControlSupported;
+    std::vector<int> targetFids;     // FID code for each choiceTargetFid item
+    TReadonlyTextBox* textFidCurrent;
+    TReadonlyTextBox* textFidStart;
+    TReadonlyTextBox* textFidMax;
+    wxChoice* choiceTargetFid;
+    wxSpinCtrl* spinSgtc;
+    wxCheckBox* checkClkCtl;
+    wxButton* buttonApplyFid;
+
     void AddControls();
     void AddVoltageControls(wxSizer* mainSizer);
     void RefreshVoltage();
     bool ApplyVoltage();
+    void AddFidControls(wxSizer* mainSizer);
+    void RefreshFid();
+    void OnApplyFidClick(wxCommandEvent& event);
     void UpdateHighlight(tweak_control_t& tweak);
     void SetChangedFont(wxWindow* window, bool changed);
     void OnCheckBoxClick(wxCommandEvent& event);
@@ -70,6 +85,8 @@ private:
 
     static bool ReadMsr(unsigned int msr, unsigned long& eax, unsigned long& edx);
     static bool GetBit(unsigned long eax, unsigned long edx, int bit);
+    static bool HasFidControl();
+    static bool AppendFidLog(const wxString& line);
 };
 
 #endif // TWEAKSPANEL_H

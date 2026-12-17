@@ -2,10 +2,36 @@
 #include "Constants.h"
 #include "ols/OlsApiInitExt.h"
 #include "../../utils/Utils.h"
+#include <algorithm>
+#include "wx/filename.h"
+#include "wx/stdpaths.h"
+#include "wx/datetime.h"
 
 #ifndef MSR_K7_SYSCFG
 #define MSR_K7_SYSCFG 0xc0010010
 #endif
+
+// CLK_CTL value written before the FID change when the option is checked
+#define FID_CLK_CTL_VALUE      0x20079263
+
+// FID_VID_CTL (0xC0010041) fields, layout as in Linux powernow-k7
+#define FID_CTL_FID_MASK       0x0000001F    // EAX[4:0]   target FID
+#define FID_CTL_VID_MASK       0x00001F00    // EAX[12:8]  target VID
+#define FID_CTL_FIDC           0x00010000    // EAX[16]    FID change
+#define FID_CTL_VIDC           0x00020000    // EAX[17]    VID change
+#define FID_CTL_FIDCHGRATIO    0x00100000    // EAX[20]
+#define FID_CTL_SGTC_MASK      0x000FFFFF    // EDX[19:0]  stop grant timeout count (FSB clocks)
+
+// POST codes written to port 80h around the FID change, to see where a hang happens
+#define FID_POST_PORT          0x80
+#define FID_POST_BEFORE        0xF1
+#define FID_POST_WRITTEN       0xF2
+#define FID_POST_DONE          0xF3
+
+#define FID_SGTC_DEFAULT_US    200
+#define FID_SGTC_MAX_US        2000
+
+#define FID_LOG_FILE_NAME      "fidchange.log"
 
 // ---------------------------------------------------------------------------
 // Supported checks
@@ -71,10 +97,19 @@ TweaksPanel::TweaksPanel(wxWindow* parent, Cpu* cpu)
       textVoltageStatus(NULL),
       choiceVcore(NULL),
       textCpuVid(NULL),
-      textFidVidStatus(NULL) {
+      textFidVidStatus(NULL),
+      fidControlSupported(false),
+      textFidCurrent(NULL),
+      textFidStart(NULL),
+      textFidMax(NULL),
+      choiceTargetFid(NULL),
+      spinSgtc(NULL),
+      checkClkCtl(NULL),
+      buttonApplyFid(NULL) {
 
     const cpu_info_t& cpuInfo = cpuReference->GetCpuInfo();
     isK7 = cpuInfo.isAmd && cpuInfo.family == 6;
+    fidControlSupported = isK7 && HasFidControl();
 
     // The ATXP1 is only looked for on K7 systems (it lives on the nForce2 SMBus)
     if (isK7) {
@@ -129,7 +164,7 @@ void TweaksPanel::AddVoltageControls(wxSizer* mainSizer) {
     textCpuVid = new TReadonlyTextBox(this, wxEmptyString, 80);
     textFidVidStatus = new TReadonlyTextBox(this, wxEmptyString, 120);
     textFidVidStatus->SetToolTip(_("Current multiplier and VID from MSR FID_VID_STATUS (read only).\n"
-                                   "On-the-fly multiplier changes are not supported on nForce2."));
+                                   "See Multiplier (FID) change below for on-the-fly multiplier changes."));
 
     grid->Add(new wxStaticText(this, wxID_ANY, _("VCore")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 5);
     grid->Add(choiceVcore, 0, wxALIGN_CENTER_VERTICAL);
@@ -219,10 +254,267 @@ void TweaksPanel::OnVcoreChange(wxCommandEvent& event) {
     SetChangedFont(choiceVcore, changed);
 }
 
+// ---------------------------------------------------------------------------
+// Multiplier (FID) change
+// ---------------------------------------------------------------------------
+
+// CPUID 0x80000007 EDX[1] FID: the CPU supports FID changes through FID_VID_CTL
+bool TweaksPanel::HasFidControl() {
+    unsigned long eax = 0, ebx = 0, ecx = 0, edx = 0;
+
+    if (!Cpuid(0x80000000, &eax, &ebx, &ecx, &edx) || eax < 0x80000007) {
+        return false;
+    }
+
+    if (!Cpuid(0x80000007, &eax, &ebx, &ecx, &edx)) {
+        return false;
+    }
+
+    return (edx & 0x2) != 0;
+}
+
+// Appends one line to fidchange.log next to the exe. The file is flushed to
+// disk and closed before returning, so the line survives a hard lock.
+bool TweaksPanel::AppendFidLog(const wxString& line) {
+    wxString path = wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPathWithSep() + FID_LOG_FILE_NAME;
+    HANDLE file = CreateFileA(path.mb_str(), FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+
+    wxString text = line + "\r\n";
+    wxCharBuffer buffer = text.mb_str();
+    DWORD written = 0;
+    BOOL ok = WriteFile(file, buffer.data(), (DWORD)strlen(buffer.data()), &written, NULL);
+    FlushFileBuffers(file);
+    CloseHandle(file);
+
+    return ok != FALSE;
+}
+
+static bool CompareFidByRatio(int a, int b) {
+    return fid_codes[a] < fid_codes[b];
+}
+
+void TweaksPanel::AddFidControls(wxSizer* mainSizer) {
+    wxStaticBoxSizer* groupSizer = new wxStaticBoxSizer(wxVERTICAL, this, _("Multiplier (FID) change"));
+
+    wxFlexGridSizer* statusGrid = new wxFlexGridSizer(1, 6, TWEAKS_PANEL_ROW_SPACING, 5);
+    textFidCurrent = new TReadonlyTextBox(this, wxEmptyString, 50);
+    textFidStart = new TReadonlyTextBox(this, wxEmptyString, 50);
+    textFidMax = new TReadonlyTextBox(this, wxEmptyString, 50);
+    textFidCurrent->SetToolTip(_("FID_VID_STATUS CFID [4:0]"));
+    textFidStart->SetToolTip(_("FID_VID_STATUS SFID [12:8]"));
+    textFidMax->SetToolTip(_("FID_VID_STATUS MFID [20:16]"));
+
+    statusGrid->Add(new wxStaticText(this, wxID_ANY, _("Current")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 5);
+    statusGrid->Add(textFidCurrent, 0, wxALIGN_CENTER_VERTICAL);
+    statusGrid->Add(new wxStaticText(this, wxID_ANY, _("Start")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 5);
+    statusGrid->Add(textFidStart, 0, wxALIGN_CENTER_VERTICAL);
+    statusGrid->Add(new wxStaticText(this, wxID_ANY, _("Max")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 5);
+    statusGrid->Add(textFidMax, 0, wxALIGN_CENTER_VERTICAL);
+    groupSizer->Add(statusGrid, 0, wxEXPAND | wxTOP | wxBOTTOM, TWEAKS_PANEL_ROW_SPACING + 1);
+
+    wxFlexGridSizer* grid = new wxFlexGridSizer(1, 5, TWEAKS_PANEL_ROW_SPACING, 5);
+    choiceTargetFid = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxSize(70, -1));
+    choiceTargetFid->SetToolTip(_("Target multiplier, up to the maximum (MFID) of the CPU."));
+    spinSgtc = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(60, -1),
+                              wxSP_ARROW_KEYS, 1, FID_SGTC_MAX_US, FID_SGTC_DEFAULT_US);
+    spinSgtc->SetToolTip(_("Stop grant timeout in microseconds, the time the CPU waits for the PLL to lock.\n"
+                           "Written to FID_VID_CTL as FSB clocks (us * FSB MHz)."));
+    buttonApplyFid = new wxButton(this, wxID_ANY, _("Apply multiplier"));
+    buttonApplyFid->Bind(wxEVT_BUTTON, &TweaksPanel::OnApplyFidClick, this);
+
+    grid->Add(new wxStaticText(this, wxID_ANY, _("Target")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 5);
+    grid->Add(choiceTargetFid, 0, wxALIGN_CENTER_VERTICAL);
+    grid->Add(new wxStaticText(this, wxID_ANY, _("SGTC (us)")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 5);
+    grid->Add(spinSgtc, 0, wxALIGN_CENTER_VERTICAL);
+    grid->Add(buttonApplyFid, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 5);
+    groupSizer->Add(grid, 0, wxEXPAND | wxTOP | wxBOTTOM, TWEAKS_PANEL_ROW_SPACING + 1);
+
+    checkClkCtl = new wxCheckBox(this, wxID_ANY, wxString::Format(_("Set CLK_CTL %08X first"), FID_CLK_CTL_VALUE));
+    checkClkCtl->SetToolTip(_("Writes CLK_CTL EAX before the FID change, EDX is kept as read."));
+    checkClkCtl->SetValue(false);
+    groupSizer->Add(checkClkCtl, 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
+
+    wxString noteText;
+    if (!isK7) {
+        noteText = _("Not a K7 CPU, multiplier change is disabled.");
+    } else if (!fidControlSupported) {
+        noteText = _("CPU has no FID control (desktop CPU: multiplier only via BIOS/reset)");
+    } else {
+        noteText = _("Experimental. Every attempt is logged to " FID_LOG_FILE_NAME " next to the exe.");
+    }
+    groupSizer->Add(new wxStaticText(this, wxID_ANY, noteText), 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
+
+    if (!fidControlSupported) {
+        choiceTargetFid->Enable(false);
+        spinSgtc->Enable(false);
+        checkClkCtl->Enable(false);
+        buttonApplyFid->Enable(false);
+    }
+
+    mainSizer->Add(groupSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5);
+}
+
+void TweaksPanel::RefreshFid() {
+    unsigned long eax, edx;
+
+    targetFids.clear();
+    choiceTargetFid->Clear();
+
+    if (!isK7 || !ReadMsr(MSR_K7_FID_VID_STATUS, eax, edx)) {
+        textFidCurrent->SetValue("N/A");
+        textFidStart->SetValue("N/A");
+        textFidMax->SetValue("N/A");
+        buttonApplyFid->Enable(false);
+        return;
+    }
+
+    int cfid = Utils::GetBits(eax, 0, 5);
+    int sfid = Utils::GetBits(eax, 8, 5);
+    int mfid = Utils::GetBits(eax, 16, 5);
+
+    textFidCurrent->SetValue(wxString::Format("x%.1f", fid_codes[cfid] / 10.0));
+    textFidStart->SetValue(wxString::Format("x%.1f", fid_codes[sfid] / 10.0));
+    textFidMax->SetValue(wxString::Format("x%.1f", fid_codes[mfid] / 10.0));
+
+    // Target multipliers up to MFID, sorted by ratio
+    for (int fid = 0; fid < (int)COUNT_OF(fid_codes); fid++) {
+        if (fid_codes[fid] <= fid_codes[mfid]) {
+            targetFids.push_back(fid);
+        }
+    }
+    std::sort(targetFids.begin(), targetFids.end(), CompareFidByRatio);
+
+    for (size_t i = 0; i < targetFids.size(); i++) {
+        choiceTargetFid->Append(wxString::Format("x%.1f", fid_codes[targetFids[i]] / 10.0));
+        if (targetFids[i] == cfid) {
+            choiceTargetFid->SetSelection(i);
+        }
+    }
+
+    buttonApplyFid->Enable(fidControlSupported && !targetFids.empty());
+}
+
+void TweaksPanel::OnApplyFidClick(wxCommandEvent& event) {
+    if (!fidControlSupported) {
+        return;
+    }
+
+    int selection = choiceTargetFid->GetSelection();
+    if (selection == wxNOT_FOUND || selection >= (int)targetFids.size()) {
+        return;
+    }
+
+    unsigned long statusEax, statusEdx;
+    if (!ReadMsr(MSR_K7_FID_VID_STATUS, statusEax, statusEdx)) {
+        wxMessageBox(_("Could not read FID_VID_STATUS."), _("Error"), wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    int cfid = Utils::GetBits(statusEax, 0, 5);
+    int cvid = Utils::GetBits(statusEdx, 0, 5);
+    int targetFid = targetFids[selection];
+
+    if (targetFid == cfid) {
+        wxMessageBox(_("The CPU is already at this multiplier."), _("Multiplier (FID) change"), wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
+    // SGTC is counted in FSB clocks
+    const cpu_info_t& cpuInfo = cpuReference->GetCpuInfo();
+    int fsbMhz = cpuInfo.fsb > 0 ? (int)(cpuInfo.fsb + 0.5) : 100;
+    unsigned long sgtc = (unsigned long)spinSgtc->GetValue() * fsbMhz;
+    if (sgtc > FID_CTL_SGTC_MASK) {
+        sgtc = FID_CTL_SGTC_MASK;
+    }
+
+    wxString msg = wxString::Format(_("Change the multiplier from x%.1f to x%.1f?\n\n"
+                                      "This is experimental. The system may hard-lock and need a reset,\n"
+                                      "unsaved work in other programs can be lost."),
+                                    fid_codes[cfid] / 10.0, fid_codes[targetFid] / 10.0);
+    if (wxMessageBox(msg, _("Confirmation"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES) {
+        return;
+    }
+
+    // Run on the first core at the highest priority for the whole sequence
+    HANDLE thread = GetCurrentThread();
+    DWORD_PTR oldAffinity = SetThreadAffinityMask(thread, 1);
+    int oldPriority = GetThreadPriority(thread);
+    SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL);
+
+    bool useClkCtl = checkClkCtl->GetValue();
+    unsigned long clkEax = 0, clkEdx = 0;
+    bool clkReadOk = ReadMsr(MSR_K7_CLK_CTL, clkEax, clkEdx);
+    unsigned int d0f0_6c = Utils::ReadPciReg(Utils::MakePciAddress(0, 0, 0, 0x6C));
+    unsigned int d0f0_f0 = Utils::ReadPciReg(Utils::MakePciAddress(0, 0, 0, 0xF0));
+    wxString time = wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S");
+
+    // Log first: closed and flushed before anything is written
+    wxString clkAfter = useClkCtl ? wxString::Format("%08lX:%08X", clkEdx, FID_CLK_CTL_VALUE) : wxString("unchanged");
+    AppendFidLog(wxString::Format("%s CFID=%02X (x%.1f) target FID=%02X (x%.1f) CVID=%02X SGTC=%lu (%d us * %d MHz) "
+                                  "CLK_CTL before=%s after=%s D0F0 6Ch=%08X F0h=%08X",
+                                  time, cfid, fid_codes[cfid] / 10.0, targetFid, fid_codes[targetFid] / 10.0, cvid,
+                                  sgtc, spinSgtc->GetValue(), fsbMhz,
+                                  clkReadOk ? wxString::Format("%08lX:%08lX", clkEdx, clkEax) : wxString("N/A"),
+                                  clkAfter, d0f0_6c, d0f0_f0));
+
+    if (useClkCtl && clkReadOk) {
+        Wrmsr(MSR_K7_CLK_CTL, FID_CLK_CTL_VALUE, clkEdx);
+        unsigned long readEax = 0, readEdx = 0;
+        bool ok = ReadMsr(MSR_K7_CLK_CTL, readEax, readEdx);
+        AppendFidLog(ok ? wxString::Format("    CLK_CTL read back %08lX:%08lX", readEdx, readEax)
+                        : wxString("    CLK_CTL read back failed"));
+    }
+
+    WriteIoPortByte(FID_POST_PORT, FID_POST_BEFORE);
+
+    // FID_VID_CTL from a fresh read: new FID, current VID, FIDC only
+    unsigned long ctlEax = 0, ctlEdx = 0;
+    bool written = false;
+    if (ReadMsr(MSR_K7_FID_VID_CTL, ctlEax, ctlEdx)) {
+        ctlEax &= ~(FID_CTL_FID_MASK | FID_CTL_VID_MASK | FID_CTL_FIDC | FID_CTL_VIDC | FID_CTL_FIDCHGRATIO);
+        ctlEax |= (targetFid & 0x1F) | ((cvid & 0x1F) << 8) | FID_CTL_FIDC;
+        ctlEdx = sgtc & FID_CTL_SGTC_MASK;
+        written = Wrmsr(MSR_K7_FID_VID_CTL, ctlEax, ctlEdx) != 0;
+    }
+
+    WriteIoPortByte(FID_POST_PORT, FID_POST_WRITTEN);
+
+    unsigned long newEax = 0, newEdx = 0;
+    bool readOk = ReadMsr(MSR_K7_FID_VID_STATUS, newEax, newEdx);
+
+    WriteIoPortByte(FID_POST_PORT, FID_POST_DONE);
+
+    if (readOk) {
+        int newFid = Utils::GetBits(newEax, 0, 5);
+        AppendFidLog(wxString::Format("    FID_VID_CTL %s %08lX:%08lX, new CFID=%02X (x%.1f) FID_VID_STATUS=%08lX:%08lX",
+                                      written ? "written" : "write failed", ctlEdx, ctlEax,
+                                      newFid, fid_codes[newFid] / 10.0, newEdx, newEax));
+    } else {
+        AppendFidLog(wxString::Format("    FID_VID_CTL %s %08lX:%08lX, FID_VID_STATUS read failed",
+                                      written ? "written" : "write failed", ctlEdx, ctlEax));
+    }
+
+    SetThreadPriority(thread, oldPriority);
+    if (oldAffinity != 0) {
+        SetThreadAffinityMask(thread, oldAffinity);
+    }
+
+    RefreshData();
+
+    if (!written) {
+        wxMessageBox(_("Could not write FID_VID_CTL."), _("Error"), wxOK | wxICON_ERROR, this);
+    }
+}
+
 void TweaksPanel::AddControls() {
     wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
 
     AddVoltageControls(mainSizer);
+    AddFidControls(mainSizer);
 
     // Tweaks
     wxStaticBoxSizer* tweaksGroupSizer = new wxStaticBoxSizer(wxVERTICAL, this, _("K7 MSR Tweaks"));
@@ -273,6 +565,7 @@ void TweaksPanel::RefreshData() {
     unsigned long eax, edx;
 
     RefreshVoltage();
+    RefreshFid();
 
     // Tweaks
     for (size_t i = 0; i < tweaks.size(); i++) {
