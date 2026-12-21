@@ -2,11 +2,13 @@
 #include "Cpu.h"
 #include "ols/OlsApiInitExt.h"
 #include "Constants.h"
+#include "ClockEstimate.h"
 #include "../utils/CPUDetection.h"
 #include "../utils/Utils.h"
 
 Cpu::Cpu() {
     cpuInfo = cpu_info_t();
+    fixedFid = false;
 
     // init() detects the nForce2 PLL device and builds the FSB/PLL table used by
     // GetNextPll/GetPrevPll (PLL slider and Auto Validation Bot).
@@ -37,19 +39,10 @@ string Cpu::GetCpuName() {
 }
 
 unsigned int Cpu::GetFID() {
-    timing_def_t def;
-    unsigned int pciAddress;
-    unsigned int regValue;
-    unsigned int value;
-
-    // Get actual FID from chipset
-    def = Utils::GetDefByName(s2kTimings, COUNT_OF(s2kTimings), "FID");
-    pciAddress = Utils::MakePciAddress(def.bus, def.device, def.fn, def.reg);
-    regValue = Utils::ReadPciReg(pciAddress);
-    // if value is 0011 (0x3), ratio is >= 12.5x (FID 0x3)
-    value = Utils::GetBits(regValue, def.offset, def.bits);
-
-    return value;
+    DWORD reg = 0;
+    if (!ReadPciConfigDwordEx(0, 0xF0, &reg) || reg == 0xFFFFFFFF)
+        return 0xFF; // never turn a failed read into a valid FID
+    return reg >> 28;
 }
 
 void Cpu::RefreshPciFrequency() {
@@ -88,35 +81,50 @@ void Cpu::WritePciFrequency(unsigned int value) {
 }
 
 // Refresh frequency related parameters
-void Cpu::RefreshCpuSpeed() {
+void Cpu::RefreshClockEstimate() {
     unsigned long eax = 0, edx = 0;
-    timing_def_t def;
-    unsigned int pciAddress, regValue, value;
 
     // Read current FSB
-    cpuInfo.fsbFromPll = pll.nforce2_fsb_read(0);
-    // Measure current CPU frequency
-    cpuInfo.frequency = qpc.MeasureCPUFrequency();
+    bool confirmed = false;
+    cpuInfo.fsbFromPll = pll.nforce2_fsb_read(0, &cpuInfo.pllActive, &confirmed);
 
     // Update current FID and VID
     if (Rdmsr(MSR_K7_FID_VID_STATUS, &eax, &edx)) {
-        cpuInfo.currVid = Utils::GetBits(edx, 0, 6);
-        cpuInfo.currFid = Utils::GetBits(eax, 0, 6);
+        cpuInfo.currVid = Utils::GetBits(edx, 0, 5);
+        cpuInfo.currFid = Utils::GetBits(eax, 0, 5);
     }
 
     cpuInfo.fid = GetFID();
 
-    // FID from chipset is 4 bits and covers up to 12.5x
-    // CurrFID from MSR_K7_FID_VID_STATUS is also unreliable
-    // Calculate multiplier from CPU frequency and FSB (from PLL)
-    if (cpuInfo.fsbFromPll > 0) {
-        cpuInfo.multi = floor(((cpuInfo.frequency / cpuInfo.fsbFromPll) * 2) + 0.5) / 2;
-    } else {
-        cpuInfo.multi = fid_codes[cpuInfo.fid] / 10.0;
+    cpuInfo.hwcrLow = 0;
+    cpuInfo.multi = 0;
+    // Do not infer the CPU ratio from a stale chipset PLL and then use
+    // that ratio to "measure" the very same bus. Only read fixed K7s.
+    if (fixedFid && Rdmsr(MSR_K7_HWCR, &eax, &edx)) {
+        cpuInfo.hwcrLow = eax;
+        cpuInfo.multi = ClockEstimate::DesktopRatio(cpuInfo.model, eax);
     }
-
-    cpuInfo.fsb = cpuInfo.multi > 0 ? cpuInfo.frequency / cpuInfo.multi : 0;
+    cpuInfo.usedHwcr = cpuInfo.multi > 0;
+    // A verified PLL and fixed desktop ratio give both clocks directly.
+    // Avoid the 50 ms TSC sample, which can still reflect the boot rate.
+    if (confirmed && cpuInfo.usedHwcr) {
+        cpuInfo.fsb = Nforce2Pll::TableFsb(cpuInfo.fsbFromPll);
+        cpuInfo.frequency = cpuInfo.fsb * cpuInfo.multi;
+    } else {
+        cpuInfo.frequency = qpc.MeasureCPUFrequency();
+        if (!cpuInfo.usedHwcr)
+            cpuInfo.multi = ClockEstimate::Multiplier(cpuInfo.frequency, cpuInfo.fsbFromPll,
+                                                       cpuInfo.fid, fixedFid);
+        cpuInfo.fsb = confirmed ? Nforce2Pll::TableFsb(cpuInfo.fsbFromPll)
+                                : (cpuInfo.multi > 0 ? cpuInfo.frequency / cpuInfo.multi : 0);
+    }
     targetFsb = cpuInfo.fsb;
+}
+
+void Cpu::RefreshCpuSpeed() {
+    RefreshClockEstimate();
+    timing_def_t def;
+    unsigned int pciAddress, regValue, value;
 
     // Get FSB:DRAM ratio
     def = Utils::GetDefByName(timingDefs, COUNT_OF(timingDefs), "FsbDramRatio");
@@ -154,6 +162,11 @@ bool Cpu::InitSystemInfo() {
         return false;
     }
 
+    // Only prefer the chipset FID for fixed-ratio desktop K7s.
+    fixedFid = cpuInfo.isAmd && cpuInfo.family == 6 &&
+        Cpuid(0x80000000, &eax, &ebx, &ecx, &edx) &&
+        (eax < 0x80000007 || (Cpuid(0x80000007, &eax, &ebx, &ecx, &edx) && !(edx & 2)));
+
     // Extended CPUID information
     if(Cpuid(0x80000001, &eax, &ebx, &ecx, &edx)) {
         cpuInfo.extFamily = eax >> 8 & 0xf;
@@ -186,13 +199,13 @@ bool Cpu::InitSystemInfo() {
 
     // Read CPU FID and VID values
     if(Rdmsr(MSR_K7_FID_VID_STATUS, &eax, &edx)) {
-        cpuInfo.currVid = Utils::GetBits(edx, 0, 6);
-        cpuInfo.startVid = Utils::GetBits(edx, 8, 6);
-        cpuInfo.maxVid = Utils::GetBits(edx, 16, 6);
+        cpuInfo.currVid = Utils::GetBits(edx, 0, 5);
+        cpuInfo.startVid = Utils::GetBits(edx, 8, 5);
+        cpuInfo.maxVid = Utils::GetBits(edx, 16, 5);
 
-        cpuInfo.currFid = Utils::GetBits(eax, 0, 6);
-        cpuInfo.startFid = Utils::GetBits(eax, 8, 6);
-        cpuInfo.maxFid = Utils::GetBits(eax, 16, 6);
+        cpuInfo.currFid = Utils::GetBits(eax, 0, 5);
+        cpuInfo.startFid = Utils::GetBits(eax, 8, 5);
+        cpuInfo.maxFid = Utils::GetBits(eax, 16, 5);
     }
 
     cpuInfo.cpuName = GetCpuName();

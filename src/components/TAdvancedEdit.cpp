@@ -22,17 +22,17 @@ TAdvancedEdit::TAdvancedEdit(wxWindow* parent, const wxString& name, const wxStr
 void TAdvancedEdit::OnTextChanged(wxCommandEvent& event) {
     long insertionPoint = this->GetInsertionPoint();
     wxString newValue = event.GetString().Upper();
-    isChanged = newValue != savedValue;
     ChangeValue(newValue);
     SetInsertionPoint(insertionPoint);
 
-    if (isChanged) {
-        SetOwnBackgroundColour(wxColor("#ffffcc"));
-    } else {
-        SetOwnBackgroundColour(initialBackgroundColor);
-    }
+    UpdateChangedState();
+}
 
+void TAdvancedEdit::UpdateChangedState() {
+    isChanged = GetValue() != savedValue;
     SetModified(isChanged);
+    SetOwnBackgroundColour(isChanged ? wxColour("#ffffcc") : initialBackgroundColor);
+    Refresh();
 }
 
 void TAdvancedEdit::OnKeyPress(wxKeyEvent& event) {
@@ -51,18 +51,10 @@ void TAdvancedEdit::OnKeyPress(wxKeyEvent& event) {
 }
 
 void TAdvancedEdit::SetValue(const wxString& value, bool resetIndex) {
-    if (!value.IsEmpty()) {
-        if (resetIndex) {
-            savedValue = value;
-            SetBackgroundColour(initialBackgroundColor);
-        } else {
-            SetBackgroundColour(wxColor("#ffffcc"));
-        }
-
-        isChanged = !resetIndex;
-        SetModified(!resetIndex);
-    }
-    wxTextCtrl::SetValue(value);
+    // Readback establishes the baseline. Profile loads only stage an edit.
+    ChangeValue(value.Upper());
+    if (resetIndex) savedValue = GetValue();
+    UpdateChangedState();
 }
 
 void TAdvancedEdit::OnKillFocus(wxFocusEvent& event) {

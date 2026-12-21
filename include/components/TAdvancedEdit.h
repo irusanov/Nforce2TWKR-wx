@@ -18,6 +18,7 @@ public:
 private:
     wxString savedValue;
     wxColor initialBackgroundColor;
+    void UpdateChangedState();
     void OnTextChanged(wxCommandEvent& event);
     void OnKeyPress(wxKeyEvent& event);
     void OnKillFocus(wxFocusEvent& event);

@@ -18,6 +18,8 @@
 
 class Atxp1 {
 public:
+    enum Detection { NoController, NoBase, NoResponse, SignatureMismatch, Detected };
+    Detection Status() const { return detection; }
     Atxp1();
 
     // Find the nForce2 SMBus and the ATXP1 on it. Safe to call more than once.
@@ -43,6 +45,7 @@ public:
     static int VidToMillivolts(int vid);
 
 private:
+    Detection detection;
     bool present;
     WORD smbusBase;
     BYTE address;

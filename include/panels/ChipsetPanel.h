@@ -14,6 +14,7 @@ public:
     ChipsetPanel(wxWindow* parent, Cpu* cpu);
     // Re-read values from hardware (not named Update(), that would override wxWindow::Update())
     void RefreshData();
+    void SyncFsb();
     double GetTargetFsb();
     void SetTargetFsb(double fsb);
     int GetTargetPci();
@@ -21,6 +22,7 @@ public:
 private:
     Cpu* cpuReference;
     double targetFsb;
+    double refreshedFsb;
 
     void AddControls();
     void UpdatePllSlider(double fsb);

@@ -20,7 +20,14 @@
 
 using namespace std;
 
-static unsigned long nforce2_dev;
+static unsigned long nforce2_dev = 0xFFFFFFFF;
+static int lastAppliedPll;
+
+// Only trust an active ratio that this session programmed successfully.
+// The CPU timer can remain at the boot rate after changing the bus.
+static bool matchesAppliedPll(DWORD raw) {
+    return lastAppliedPll && (raw & 0xffff) == (DWORD)(lastAppliedPll & 0xffff);
+}
 map<double, int>possibleFsb;
 
 #ifdef DEBUG_CONSOLE
@@ -39,7 +46,7 @@ Nforce2Pll::Nforce2Pll(void) {
 }
 
 bool Nforce2Pll::init() {
-    // Detect the southbridge, which contains PLL logic
+    lastAppliedPll = 0;
     nforce2_dev = FindPciDeviceById(PCI_VENDOR_ID_NVIDIA, PCI_DEVICE_ID_NVIDIA_NFORCE2, 0);
 
     possibleFsb = nforce2_gen_fsb_table();
@@ -112,15 +119,11 @@ int Nforce2Pll::nforce2_calc_pll(double fsb) {
  *
  *   Writes new FSB PLL value to chipset
  */
-void Nforce2Pll::nforce2_write_pll(int pll) {
-    int temp;
-
-    /* Set the pll addr. to 0x00 */
-    WritePciConfigDwordEx(nforce2_dev, NFORCE2_PLLADR, 0);
-
-    /* Now write the value in all 64 registers */
-    for(temp = 0; temp <= 0x3f; temp++)
-        WritePciConfigDwordEx(nforce2_dev, NFORCE2_PLLREG, pll);
+static bool nforce2_write_pll(int pll) {
+    if (!WritePciConfigDwordEx(nforce2_dev, NFORCE2_PLLADR, 0)) return false;
+    for (int i = 0; i < 64; ++i)
+        if (!WritePciConfigDwordEx(nforce2_dev, NFORCE2_PLLREG, pll)) return false;
+    return true;
 }
 
 /**
@@ -129,152 +132,73 @@ void Nforce2Pll::nforce2_write_pll(int pll) {
  *   Read FSB from chipset
  *   If bootfsb != 0, return FSB at boot-time
  */
-double Nforce2Pll::nforce2_fsb_read(int bootfsb) {
-    unsigned int nforce2_sub5, fsb, temp = 0;
-
-    /* Get chipset boot FSB from subdevice 5 (FSB at boot-time) */
-    nforce2_sub5 = FindPciDeviceById(PCI_VENDOR_ID_NVIDIA, 0x01EF, 0);
-
-    if(nforce2_sub5 == 0xFFFFFFFF)
-        return 0;
-
-    ReadPciConfigDwordEx(nforce2_sub5, NFORCE2_BOOTFSB, (DWORD *) &fsb);
-
-    fsb /= 1000000;
-
-    /* Check if PLL register is already set */
-    ReadPciConfigByteEx(nforce2_dev, NFORCE2_PLLENABLE, (BYTE *) &temp);
-
-    if(bootfsb || !temp)
-        return ceil(fsb * 100.0) / 100.0;
-
-    /* Use PLL register FSB value */
-    ReadPciConfigDwordEx(nforce2_dev, NFORCE2_PLLREG, (DWORD *) &temp);
-    double cfsb = nforce2_calc_fsb(temp);
-
-    return cfsb;
-}
-
-int Nforce2Pll::nforce2_set_fsb_pll(double tfsb, int tpll) {
-    unsigned int temp = 0;
-    double fsb;
-    int pll = -1;
-    pair<double, int>p;
-
-    if(tpll <= 0)
-        return -1;
-
-    /* First write? Then set actual value */
-    ReadPciConfigByteEx(nforce2_dev, NFORCE2_PLLENABLE, (BYTE *) &temp);
-
-    if(!temp) {
-        fsb = nforce2_fsb_read(0);
-        pll = nforce2_calc_pll(fsb);
-
-        if(pll < 0)
-            return -1;
-
-        nforce2_write_pll(pll);
-    }
-
-    /* Enable write access */
-    temp = 0x01;
-    WritePciConfigByteEx(nforce2_dev, NFORCE2_PLLENABLE, temp);
-
-    /*
-     * Walk through the PLL table towards the target in small steps.
-     *
-     * Table keys are nforce2_calc_fsb(pll) * 1.00225, while nforce2_fsb_read()
-     * returns the plain nforce2_calc_fsb() value, so convert the current FSB to
-     * table units before comparing, otherwise the direction can be wrong.
-     * Stop at the target, if the next step would pass it, or at the end of the
-     * table (never write an empty PLL value).
-     */
-    fsb = nforce2_fsb_read(0) * 1.00225;
-    bool up = tfsb > fsb;
-    size_t guard = possibleFsb.size() + 1;
-
-    while(pll != tpll && guard-- > 0) {
-        p = up ? GetNextPll(fsb) : GetPrevPll(fsb);
-
-        if(p.second == 0 || (up ? p.first >= tfsb : p.first <= tfsb)) {
-            p = pair<double, int> (tfsb, tpll);
+double Nforce2Pll::nforce2_fsb_read(int bootfsb, bool* active, bool* confirmed) {
+    if (confirmed) *confirmed = false;
+    if (active) *active = false;
+    BYTE enabled = 0;
+    DWORD pll = 0;
+    // The programmed clock is independent of the boot-frequency device.
+    if (!bootfsb && nforce2_dev != 0xFFFFFFFF &&
+        ReadPciConfigByteEx(nforce2_dev, NFORCE2_PLLENABLE, &enabled) && enabled != 0xff && (enabled & 1) &&
+        ReadPciConfigDwordEx(nforce2_dev, NFORCE2_PLLREG, &pll) && pll != 0xFFFFFFFF) {
+        double current = nforce2_calc_fsb(pll);
+        if (current > 0) {
+            if (active) *active = true;
+            if (confirmed) *confirmed = matchesAppliedPll(pll);
+            return current;
         }
-
-        fsb = p.first;
-        pll = p.second;
-
-        nforce2_write_pll(pll);
     }
 
-    temp = 0x40;
-    WritePciConfigByteEx(nforce2_dev, NFORCE2_PLLADR, temp);
-
-    return 0;
+    DWORD sub5 = FindPciDeviceById(PCI_VENDOR_ID_NVIDIA, 0x01EF, 0);
+    DWORD hz = 0;
+    if (sub5 == 0xFFFFFFFF || !ReadPciConfigDwordEx(sub5, NFORCE2_BOOTFSB, &hz) || hz == 0xFFFFFFFF)
+        return 0;
+    // Retain whole-MHz boot values for the original integer stepping path.
+    return active ? hz / 1000000.0 : static_cast<double>(hz / 1000000);
 }
 
-/**
- * nforce2_set_fsb - set new FSB
- * @fsb: New FSB
- *
- *   Sets new FSB
- */
-int Nforce2Pll::nforce2_set_fsb(double fsb) {
-    unsigned int temp = 0;
-    double tfsb;
-    int diff;
-    int pll = 0;
-    /* if ((fsb > max_fsb) || (fsb < NFORCE2_MIN_FSB)) {
-     printk(KERN_ERR PFX "FSB %d is out of range!\n", fsb);
-     return -EINVAL;
-     } */
-    tfsb = nforce2_fsb_read(0);
-
-    if(!tfsb) {
-        // MessageBox(NULL, L"Error while reading the FSB!", L"Error", MB_ICONERROR | MB_OK);
+int Nforce2Pll::nforce2_set_fsb_pll(double tfsb, int tpll, double measured) {
+    if (nforce2_dev == 0xFFFFFFFF || tpll <= 0 || GetPllFromFsb(tfsb) != tpll ||
+        !(measured >= NFORCE2_MIN_FSB - 1 && measured <= NFORCE2_MAX_FSB + 1))
         return -1;
+
+    BYTE enabled = 0;
+    if (!ReadPciConfigByteEx(nforce2_dev, NFORCE2_PLLENABLE, &enabled) || enabled == 0xff)
+        return -1;
+
+    // An enabled PLL can still hold a stale BIOS value. Trust readback only
+    // after our own complete write. Measured MHz already includes clock drift.
+    DWORD raw = 0;
+    if (lastAppliedPll && (enabled & 1) &&
+        (!ReadPciConfigDwordEx(nforce2_dev, NFORCE2_PLLREG, &raw) || raw == 0xffffffff))
+        return -1;
+    const bool synced = (enabled & 1) && matchesAppliedPll(raw);
+    double fsb = synced ? TableFsb(nforce2_calc_fsb(lastAppliedPll)) : measured;
+    map<double, int>::iterator start = possibleFsb.lower_bound(fsb);
+    if (start != possibleFsb.begin()) {
+        map<double, int>::iterator prev = start;
+        --prev;
+        if (start == possibleFsb.end() || fsb - prev->first < start->first - fsb)
+            start = prev;
     }
 
-    /* First write? Then set actual value */
-    ReadPciConfigByteEx(nforce2_dev, NFORCE2_PLLENABLE, (BYTE *) &temp);
+    lastAppliedPll = 0;
+    bool ok = synced || nforce2_write_pll(start->second);
+    if (ok && !(enabled & 1))
+        ok = WritePciConfigByteEx(nforce2_dev, NFORCE2_PLLENABLE, enabled | 1);
 
-    if(!temp) {
-        pll = nforce2_calc_pll(tfsb);
-
-        if(pll < 0)
-            return -1;
-
-        nforce2_write_pll(pll);
+    // Walk in corrected table units, even if stale readback matched the target.
+    fsb = start->first;
+    while (ok && fsb != tfsb) {
+        const bool up = fsb < tfsb;
+        pair<double, int> step = up ? GetNextPll(fsb) : GetPrevPll(fsb);
+        if (!step.second || (up ? step.first >= tfsb : step.first <= tfsb))
+            step = make_pair(tfsb, tpll);
+        ok = nforce2_write_pll(step.second);
+        fsb = step.first;
     }
-
-    /* Enable write access */
-    temp = 0x01;
-    WritePciConfigByteEx(nforce2_dev, NFORCE2_PLLENABLE, temp);
-    diff = tfsb - fsb;
-
-    if(!diff)
-        return 0;
-
-    while((tfsb != fsb) && (tfsb <= NFORCE2_MAX_FSB) && (tfsb >= NFORCE2_MIN_FSB)) {
-        if(diff < 0)
-            tfsb++;
-        else
-            tfsb--;
-
-        /* Calculate the PLL reg. value */
-        pll = nforce2_calc_pll(tfsb);
-
-        if(pll == -1)
-            return -1;
-
-        nforce2_write_pll(pll);
-#ifdef NFORCE2_DELAY
-        Sleep(NFORCE2_DELAY);
-#endif
-    }
-    temp = 0x40;
-    WritePciConfigByteEx(nforce2_dev, NFORCE2_PLLADR, temp);
-
+    if (!WritePciConfigByteEx(nforce2_dev, NFORCE2_PLLADR, 0x40) || !ok) return -1;
+    lastAppliedPll = tpll;
     return 0;
 }
 
@@ -286,7 +210,7 @@ map<double, int>Nforce2Pll::nforce2_gen_fsb_table() {
     for(xdiv = 2; xdiv <= 0x80; xdiv++) {
         for(xmul = 0xf0; xmul <= 0xfe; xmul++) {
             int pll = NFORCE2_PLL(xmul, xdiv);
-            double fsb = nforce2_calc_fsb(pll) * 1.00225;
+            double fsb = TableFsb(nforce2_calc_fsb(pll));
 
             if(fsb >= NFORCE2_MIN_FSB - 1 && fsb <= NFORCE2_MAX_FSB + 1) {
                 it = fsbMap.find(fsb);

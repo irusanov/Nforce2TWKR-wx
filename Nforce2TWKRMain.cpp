@@ -369,6 +369,7 @@ void Nforce2TWKRFrame::OnRefreshButtonClick(wxCommandEvent& event) {
         tweaksPanel->RefreshData();
     } else if (page == infoPanel) {
         infoPanel->RefreshData();
+        chipsetPanel->SyncFsb();
     }
 }
 
@@ -396,7 +397,9 @@ void Nforce2TWKRFrame::OnApplyButtonClick(wxCommandEvent& event) {
         double targetFsb = chipsetPanel->GetTargetFsb();
         int targetPll = cpu->GetPll().GetPllFromFsb(targetFsb);
         if (targetFsb != 0 && targetPll != 0) {
-            cpu->GetPll().nforce2_set_fsb_pll(targetFsb, targetPll);
+            cpu->RefreshClockEstimate();
+            if (cpu->GetPll().nforce2_set_fsb_pll(targetFsb, targetPll, cpu->GetCpuInfo().fsb) != 0)
+                wxMessageBox(_("FSB change failed. Check the current clock before retrying."), _("FSB"), wxOK | wxICON_ERROR, this);
         }
         RefreshChipsetTimings();
         chipsetPanel->RefreshData();
@@ -420,8 +423,12 @@ void Nforce2TWKRFrame::OnPageChanged(wxBookCtrlEvent& event) {
 
     wxWindow* page = mainTabs->GetPage(currentPageIndex);
 
-    if (page == infoPanel) {
+    if (page == chipsetPanel && chipsetPanel->GetTargetFsb() == 0) {
+        cpu->RefreshClockEstimate();
+        chipsetPanel->SyncFsb();
+    } else if (page == infoPanel) {
         infoPanel->RefreshData();
+        chipsetPanel->SyncFsb();
     } else if (page == tweaksPanel) {
         tweaksPanel->RefreshData();
     }

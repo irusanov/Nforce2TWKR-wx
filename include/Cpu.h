@@ -13,6 +13,7 @@ public:
     const Nforce2Pll& GetPll() const;
     void RefreshPciFrequency();
     void RefreshCpuSpeed();
+    void RefreshClockEstimate();
     static void WritePciFrequency(unsigned int value);
 
 protected:
@@ -22,6 +23,7 @@ protected:
     double targetFsb;
 
 private:
+    bool fixedFid;
     bool InitSystemInfo();
     string GetCpuName();
     static unsigned int GetFID();

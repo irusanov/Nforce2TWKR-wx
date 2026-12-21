@@ -381,13 +381,13 @@ void ValidationBotDialog::BotStep() {
         return;
     }
 
-    targetFsb = next.first;
-    targetPll = next.second;
-
-    if (Nforce2Pll::nforce2_set_fsb_pll(targetFsb, targetPll) != 0) {
+    if (Nforce2Pll::nforce2_set_fsb_pll(next.first, next.second, targetFsb) != 0) {
         StopBot("Error setting FSB. Bot stopped.");
         return;
     }
+
+    targetFsb = next.first;
+    targetPll = next.second;
 
     // In Ultra mode skip the CPU frequency measurement and the main window update
     bool ultra = checkBoxUltra->GetValue();

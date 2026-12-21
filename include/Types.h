@@ -50,6 +50,9 @@ struct cpu_info_t {
     unsigned char patchLevel;
     double frequency;
     double fsbFromPll;
+    unsigned int hwcrLow;
+    bool usedHwcr;
+    bool pllActive;
     double fsb;
     double multi;
     double dram;

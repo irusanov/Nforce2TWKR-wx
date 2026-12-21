@@ -77,16 +77,6 @@ static const msr_bit_def_t tweakDefs[] = {
     },
 };
 
-// Registers shown as raw values
-static const msr_reg_def_t registerDefs[] = {
-    { MSR_K7_HWCR,           "HWCR"           },
-    { MSR_K7_SYSCFG,         "SYSCFG"         },
-    { MSR_K7_CLK_CTL,        "CLK_CTL"        },
-    { MSR_K7_MANID,          "MANID"          },
-    { MSR_K7_FID_VID_CTL,    "FID_VID_CTL"    },
-    { MSR_K7_FID_VID_STATUS, "FID_VID_STATUS" },
-};
-
 // ---------------------------------------------------------------------------
 
 TweaksPanel::TweaksPanel(wxWindow* parent, Cpu* cpu)
@@ -145,7 +135,15 @@ void TweaksPanel::AddVoltageControls(wxSizer* mainSizer) {
                                              wxString::Format(_("ATXP1 voltage controller (SMBus %04X, address %02X)"),
                                                      atxp1.GetSmbusBase(), atxp1.GetAddress()));
     } else {
-        textVoltageStatus = new wxStaticText(this, wxID_ANY, _("No ATXP1 voltage controller found, Vcore control is not available."));
+        wxString why;
+        if (!isK7) why = _("ATXP1 detection requires a K7 CPU.");
+        else switch (atxp1.Status()) {
+            case Atxp1::NoController: why = _("ATXP1 unavailable. No supported nForce2 SMBus controller."); break;
+            case Atxp1::NoBase: why = _("ATXP1 unavailable. No readable SMBus I/O base."); break;
+            case Atxp1::NoResponse: why = _("ATXP1 unavailable. No SMBus reply at 37h or 4Eh."); break;
+            default: why = _("SMBus replied, but the ATXP1 identification check failed."); break;
+        }
+        textVoltageStatus = new wxStaticText(this, wxID_ANY, why);
     }
     groupSizer->Add(textVoltageStatus, 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
 
@@ -301,7 +299,7 @@ static bool CompareFidByRatio(int a, int b) {
 }
 
 void TweaksPanel::AddFidControls(wxSizer* mainSizer) {
-    wxStaticBoxSizer* groupSizer = new wxStaticBoxSizer(wxVERTICAL, this, _("Multiplier (FID) change"));
+    wxStaticBoxSizer* groupSizer = new wxStaticBoxSizer(wxVERTICAL, this, _("Multiplier (FID)"));
 
     wxFlexGridSizer* statusGrid = new wxFlexGridSizer(1, 6, TWEAKS_PANEL_ROW_SPACING, 5);
     textFidCurrent = new TReadonlyTextBox(this, wxEmptyString, 50);
@@ -326,7 +324,7 @@ void TweaksPanel::AddFidControls(wxSizer* mainSizer) {
                               wxSP_ARROW_KEYS, 1, FID_SGTC_MAX_US, FID_SGTC_DEFAULT_US);
     spinSgtc->SetToolTip(_("Stop grant timeout in microseconds, the time the CPU waits for the PLL to lock.\n"
                            "Written to FID_VID_CTL as FSB clocks (us * FSB MHz)."));
-    buttonApplyFid = new wxButton(this, wxID_ANY, _("Apply multiplier"));
+    buttonApplyFid = new wxButton(this, wxID_ANY, _("Apply"));
     buttonApplyFid->Bind(wxEVT_BUTTON, &TweaksPanel::OnApplyFidClick, this);
 
     grid->Add(new wxStaticText(this, wxID_ANY, _("Target")), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 5);
@@ -349,7 +347,9 @@ void TweaksPanel::AddFidControls(wxSizer* mainSizer) {
                                   : _("FID control: no (desktop: write may fault)");
         noteText += _("\nExperimental. Every attempt is logged to " FID_LOG_FILE_NAME " next to the exe.");
     }
-    groupSizer->Add(new wxStaticText(this, wxID_ANY, noteText), 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
+    normalFidNote = noteText;
+    fidNote = new wxStaticText(this, wxID_ANY, noteText);
+    groupSizer->Add(fidNote, 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
 
     if (!fidControlSupported) {
         choiceTargetFid->Enable(false);
@@ -367,14 +367,36 @@ void TweaksPanel::RefreshFid() {
     targetFids.clear();
     choiceTargetFid->Clear();
 
-    if (!isK7 || !ReadMsr(MSR_K7_FID_VID_STATUS, eax, edx)) {
-        textFidCurrent->SetValue("N/A");
+    bool readable = isK7 && ReadMsr(MSR_K7_FID_VID_STATUS, eax, edx);
+    choiceTargetFid->Enable(readable);
+    spinSgtc->Enable(readable);
+    checkClkCtl->Enable(readable);
+    if (!readable) {
+        if (isK7) cpuReference->RefreshClockEstimate();
+        const cpu_info_t& cpu = cpuReference->GetCpuInfo();
+        bool estimated = isK7 && cpu.frequency > 0 && cpu.multi > 0;
+        textFidCurrent->SetValue(cpu.usedHwcr ? wxString::Format("%.1fx", cpu.multi) :
+            estimated ? wxString::Format("~%.1fx", cpu.multi) : wxString("N/A"));
+        textFidCurrent->SetToolTip(cpu.usedHwcr ? _("Desktop CPU multiplier from HWCR.") :
+            _("Estimated using chipset FID and clock readings. CPU FID register unavailable."));
+        if (isK7) {
+            wxString why = fidControlFlag ? _("CPUID advertises FID control.") : _("CPUID reports no FID control.");
+            // The chipset exposes only four FID bits. Show the code as
+            // reported, without substituting it for the CPU's five-bit FID.
+            if (cpu.fid < 16)
+                why += wxString::Format(_(" Chipset FID: %Xh (4 bits)."), cpu.fid);
+            why += cpu.usedHwcr ? _("\nMultiplier from HWCR. FID/VID status unavailable.") :
+                _("\nMSR C0010042 unreadable. ~ indicates a clock estimate.");
+            fidNote->SetLabel(why);
+        }
         textFidStart->SetValue("N/A");
         textFidMax->SetValue("N/A");
         buttonApplyFid->Enable(false);
         return;
     }
 
+    fidNote->SetLabel(normalFidNote);
+    textFidCurrent->SetToolTip(_("FID_VID_STATUS CFID [4:0]"));
     int cfid = Utils::GetBits(eax, 0, 5);
     int sfid = Utils::GetBits(eax, 8, 5);
     int mfid = Utils::GetBits(eax, 16, 5);
@@ -550,23 +572,6 @@ void TweaksPanel::AddControls() {
 
     mainSizer->Add(tweaksGroupSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5);
 
-    // Raw MSR values
-    wxStaticBoxSizer* registersGroupSizer = new wxStaticBoxSizer(wxVERTICAL, this, _("MSR Values (EDX:EAX)"));
-    wxFlexGridSizer* grid = new wxFlexGridSizer(COUNT_OF(registerDefs), 3, TWEAKS_PANEL_ROW_SPACING, 5);
-    grid->AddGrowableCol(2, 1);
-
-    for (size_t i = 0; i < COUNT_OF(registerDefs); i++) {
-        grid->Add(new wxStaticText(this, wxID_ANY, registerDefs[i].name), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 5);
-        grid->Add(new wxStaticText(this, wxID_ANY, wxString::Format("%08X", registerDefs[i].msr)), 0, wxALIGN_CENTER_VERTICAL);
-
-        TReadonlyTextBox* box = new TReadonlyTextBox(this, wxEmptyString, 130);
-        grid->Add(box, 0, wxALIGN_RIGHT | wxRIGHT, 5);
-        registerBoxes.push_back(box);
-    }
-
-    registersGroupSizer->Add(grid, 0, wxEXPAND | wxBOTTOM, 5);
-    mainSizer->Add(registersGroupSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5);
-
     SetSizerAndFit(mainSizer);
 
 }
@@ -593,14 +598,6 @@ void TweaksPanel::RefreshData() {
         UpdateHighlight(tweak);
     }
 
-    // Raw values
-    for (size_t i = 0; i < registerBoxes.size(); i++) {
-        if (ReadMsr(registerDefs[i].msr, eax, edx)) {
-            registerBoxes[i]->SetValue(wxString::Format("%08lX:%08lX", edx, eax));
-        } else {
-            registerBoxes[i]->SetValue("N/A");
-        }
-    }
 }
 
 bool TweaksPanel::Apply() {

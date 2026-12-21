@@ -1,4 +1,5 @@
 #include "ChipsetPanel.h"
+#include "ClockEstimate.h"
 #include "../../utils/Nforce2Pll.h"
 #include <wx/bmpbuttn.h>
 #include <wx/image.h>
@@ -37,7 +38,7 @@ static wxButton* CreateArrowButton(wxWindow* parent, bool pointLeft) {
 
 ChipsetPanel::ChipsetPanel(wxWindow* parent, Cpu* cpu)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL, wxPanelNameStr),
-      cpuReference(cpu) {
+      cpuReference(cpu), targetFsb(0), refreshedFsb(0) {
     AddControls();
     RefreshData();
 }
@@ -221,9 +222,31 @@ void ChipsetPanel::UpdatePllSlider(double fsb) {
 
 void ChipsetPanel::RefreshData() {
     cpuReference->RefreshCpuSpeed();
-    cpu_info_t cpuInfo = cpuReference->GetCpuInfo();
-    UpdatePciSlider(cpuInfo.pciMul);
-    UpdatePllSlider(cpuInfo.fsb);
+    UpdatePciSlider(cpuReference->GetCpuInfo().pciMul);
+    refreshedFsb = targetFsb; // explicit Refresh or Apply discards the old target
+    SyncFsb();
+}
+
+void ChipsetPanel::SyncFsb() {
+    // Tab switches must not discard an unapplied user selection.
+    if (targetFsb != refreshedFsb) return;
+    const cpu_info_t& cpuInfo = cpuReference->GetCpuInfo();
+    refreshedFsb = ClockEstimate::Slider(cpuInfo.fsb, cpuInfo.fsbFromPll, cpuInfo.pllActive,
+                                         Nforce2Pll::TableFsb(cpuInfo.fsbFromPll));
+    wxString detail = wxString::Format(_("CPU %.2f MHz, multiplier %.1fx, calculated FSB %.2f MHz"),
+                                       cpuInfo.frequency, cpuInfo.multi, cpuInfo.fsb);
+    detail += wxString::Format(cpuInfo.pllActive ? _("\nRaw PLL %.2f MHz") : _("\nBoot clock %.2f MHz"),
+                               cpuInfo.fsbFromPll);
+    if (cpuInfo.fid < 16) detail += wxString::Format(_(", chipset FID %Xh"), cpuInfo.fid);
+    if (cpuInfo.usedHwcr)
+        detail += wxString::Format(_("\nMultiplier from CPU HWCR %08Xh"), cpuInfo.hwcrLow);
+    pllSliderValue->SetToolTip(detail);
+    pllSlider->SetToolTip(detail);
+    if (refreshedFsb > 0) UpdatePllSlider(refreshedFsb);
+    else {
+        targetFsb = 0;
+        pllSliderValue->SetValue("N/A");
+    }
 }
 
 // PCI/AGP
@@ -280,5 +303,5 @@ void ChipsetPanel::SetTargetFsb(double fsb) {
 }
 
 double ChipsetPanel::GetTargetFsb() {
-    return targetFsb;
+    return targetFsb == refreshedFsb ? 0 : targetFsb;
 }

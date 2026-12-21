@@ -32,7 +32,7 @@
 
 static const BYTE atxp1Addresses[] = { 0x37, 0x4e };
 
-Atxp1::Atxp1() : present(false), smbusBase(0), address(0) {
+Atxp1::Atxp1() : detection(NoController), present(false), smbusBase(0), address(0) {
 }
 
 int Atxp1::VidToMillivolts(int vid) {
@@ -91,7 +91,9 @@ bool Atxp1::IsAtxp1(WORD base, BYTE addr) {
     BYTE value;
 
     for (size_t i = 0; i < sizeof(zeroRegs); i++) {
-        if (!ReadByteData(base, addr, zeroRegs[i], &value) || value != 0) {
+        if (!ReadByteData(base, addr, zeroRegs[i], &value)) return false;
+        detection = SignatureMismatch;
+        if (value != 0) {
             return false;
         }
     }
@@ -111,6 +113,7 @@ bool Atxp1::Detect() {
     static const WORD deviceIds[] = { PCI_DEVICE_ID_NFORCE2_SMBUS, PCI_DEVICE_ID_NFORCE2S_SMBUS };
     static const BYTE smbRegs[] = { NFORCE_PCI_SMB1, NFORCE_PCI_SMB2 };
 
+    detection = NoController;
     present = false;
     smbusBase = 0;
     address = 0;
@@ -122,6 +125,7 @@ bool Atxp1::Detect() {
             continue;
         }
 
+        if (detection == NoController) detection = NoBase;
         for (size_t r = 0; r < sizeof(smbRegs); r++) {
             WORD iobase = 0;
 
@@ -131,12 +135,14 @@ bool Atxp1::Detect() {
 
             WORD base = iobase & ~0x3;  // PCI_BASE_ADDRESS_IO_MASK
 
-            if (base == 0) {
+            if (base == 0 || iobase == 0xffff || base > 0xfffb) {
                 continue;
             }
 
+            if (detection == NoBase) detection = NoResponse;
             for (size_t a = 0; a < sizeof(atxp1Addresses); a++) {
                 if (IsAtxp1(base, atxp1Addresses[a])) {
+                    detection = Detected;
                     present = true;
                     smbusBase = base;
                     address = atxp1Addresses[a];

@@ -1,7 +1,7 @@
 #ifndef TWEAKSPANEL_H
 #define TWEAKSPANEL_H
 
-// "Control" tab: CPU voltage (ATXP1), K7 MSR tweaks and raw MSR values
+// "Control" tab: CPU voltage (ATXP1), multiplier and K7 MSR tweaks
 
 #include <vector>
 #include "wx/wx.h"
@@ -21,12 +21,6 @@ struct msr_bit_def_t {
     bool inverted;          // checkbox is checked when the bit is 0
     // Returns true if the bit can be changed on this CPU with the current register value
     bool (*isSupported)(const cpu_info_t& cpuInfo, unsigned long eax, unsigned long edx);
-};
-
-// MSR shown as raw value
-struct msr_reg_def_t {
-    unsigned int msr;
-    const char* name;
 };
 
 class TweaksPanel : public wxPanel {
@@ -50,7 +44,6 @@ private:
     Cpu* cpuReference;
     bool isK7;
     std::vector<tweak_control_t> tweaks;
-    std::vector<TReadonlyTextBox*> registerBoxes;
 
     // CPU voltage through the ATXP1 voltage controller (same method as 8rdavcore)
     Atxp1 atxp1;
@@ -71,6 +64,8 @@ private:
     wxSpinCtrl* spinSgtc;
     wxCheckBox* checkClkCtl;
     wxButton* buttonApplyFid;
+    wxStaticText* fidNote;
+    wxString normalFidNote;
 
     void AddControls();
     void AddVoltageControls(wxSizer* mainSizer);

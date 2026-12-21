@@ -235,7 +235,9 @@ void Registers::WriteRomsipValues(const struct timing_def_t* table, int size) {
             regValue = Utils::ReadPciReg(pciAddress);
 
             unsigned long ulongValue;
-            box->GetValue().ToULong(&ulongValue, 16);
+            const wxString text = box->GetValue();
+            if (text.empty() || text.length() > 2 || text.find_first_not_of("0123456789ABCDEFabcdef") != wxString::npos ||
+                !text.ToULong(&ulongValue, 16)) continue;
             value = static_cast<unsigned int>(ulongValue);
 
             regValue = Utils::SetBits(regValue, def.offset, def.bits, value);
