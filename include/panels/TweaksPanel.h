@@ -110,7 +110,7 @@ private:
     void DetectFidSmi();
     void RefreshFidSmi();
     void ApplyFidSmi(int targetFid);
-    void FillTargetFids(int currentFid, int maxFid, bool allowedOnly = false);
+    void FillTargetFids(int currentFid, int maxFid, int minRatio = 0);
     void OnApplyFidClick(wxCommandEvent& event);
     void UpdateHighlight(tweak_control_t& tweak);
     void SetChangedFont(wxWindow* window, bool changed);

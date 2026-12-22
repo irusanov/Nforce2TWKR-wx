@@ -219,9 +219,12 @@ int main(int argc, char** argv) {
     wrong = drv; wrong.armMode = 0; CHECK(FidChg::Problem(wrong));
     wrong = drv; wrong.cpuidPower = 5; CHECK(FidChg::Problem(wrong));
     wrong = drv; wrong.northbridgeId = 0x12341022; CHECK(FidChg::Problem(wrong));
-    CHECK(!strcmp(FidChg::ErrorText(0), "ok") && !strcmp(FidChg::ErrorText(7), "FID above the CPU maximum"));
+    CHECK(!strcmp(FidChg::ErrorText(0), "ok") && strstr(FidChg::ErrorText(FidChg::ERROR_BELOW_MIN), "below 5x") &&
+          strstr(FidChg::ErrorText(FidChg::ERROR_ABOVE_MAX), "above the CPU maximum"));
     CHECK(!strcmp(FidChg::ErrorText(10), "no free page directory entry") && !strcmp(FidChg::ErrorText(11), "unknown error"));
     CHECK(FidChg::Sgtc(200, 200) == 40000 && FidChg::Sgtc(1, 100) == 0x1000 && FidChg::Sgtc(2000, 600) == 0xFFFFF);
+    CHECK(FidChg::ERROR_BELOW_MIN == 6 && FidChg::ERROR_ABOVE_MAX == 7);
+    for (int i = 0; i < 32; ++i) CHECK((fid_codes[i] < FidChg::MIN_RATIO) == (i == 0x10 || i == 0x12));
     FidChgDriver driver;
     CHECK(!driver.Open("C:\\no-such-folder\\fidchg.sys") && !driver.IsOpen() && driver.Error() == "fidchg.sys not found");
     puts("PASS fidchg.sys layout, codes, checks and missing file");

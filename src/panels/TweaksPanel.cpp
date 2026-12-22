@@ -396,21 +396,20 @@ static wxString SmiAnswerText(int answer) {
 }
 
 // All multipliers sorted by ratio. Ratios above maxFid are marked, -1 marks none.
-// allowedOnly leaves out what fidchg.sys refuses.
-void TweaksPanel::FillTargetFids(int currentFid, int maxFid, bool allowedOnly) {
+// Ratios below minRatio (fid_codes units) are marked too.
+void TweaksPanel::FillTargetFids(int currentFid, int maxFid, int minRatio) {
     targetFids.clear();
     choiceTargetFid->Clear();
 
     for (int fid = 0; fid < (int)COUNT_OF(fid_codes); fid++) {
-        if (!allowedOnly || (fid_codes[fid] >= FidChg::MIN_RATIO && fid_codes[fid] <= fid_codes[maxFid])) {
-            targetFids.push_back(fid);
-        }
+        targetFids.push_back(fid);
     }
     std::sort(targetFids.begin(), targetFids.end(), CompareFidByRatio);
 
     for (size_t i = 0; i < targetFids.size(); i++) {
         bool aboveMax = maxFid >= 0 && fid_codes[targetFids[i]] > fid_codes[maxFid];
-        choiceTargetFid->Append(FidText(targetFids[i]) + (aboveMax ? " (> max)" : ""));
+        bool belowMin = fid_codes[targetFids[i]] < minRatio;
+        choiceTargetFid->Append(FidText(targetFids[i]) + (aboveMax ? " (> max)" : belowMin ? " (< min)" : ""));
         if (targetFids[i] == currentFid) {
             choiceTargetFid->SetSelection(i);
         }
@@ -589,11 +588,12 @@ void TweaksPanel::RefreshFidDriver() {
     textFidCurrent->SetToolTip(_("FID_VID_STATUS CFID [4:0], read by fidchg.sys"));
     textFidStart->SetToolTip(_("FID_VID_STATUS SFID [12:8], read by fidchg.sys"));
     textFidMax->SetToolTip(_("FID_VID_STATUS MFID [20:16], read by fidchg.sys"));
-    choiceTargetFid->SetToolTip(_("Target multiplier, from 5x to the maximum of the CPU"));
+    choiceTargetFid->SetToolTip(_("Target multiplier. fidchg.sys refuses the marked ones: below 5x (< min) and above the CPU maximum (> max).\n"
+                                  "The BIOS SMI method accepts multipliers below 5x."));
     fidGroup->GetStaticBox()->SetLabel(_("Multiplier (FID) via fidchg.sys"));
 
     if (ok) {
-        FillTargetFids(current, max, true);
+        FillTargetFids(current, max, FidChg::MIN_RATIO);
     } else {
         targetFids.clear();
         choiceTargetFid->Clear();
@@ -635,11 +635,11 @@ void TweaksPanel::ApplyFidDriver(int targetFid) {
 
     FidChg::SetReply reply;
     wxString problem;
-    fidStatus = wxString::Format(_("Requested %s"), FidText(targetFid));
+    fidStatus = wxString::Format(_("Requested %s, FID %02Xh"), FidText(targetFid), targetFid);
 
     if (!fidDriver.SetFid(targetFid, sgtc, reply)) {
         problem = fidDriver.Error();
-    } else if (reply.lag != 0) {
+    } else if (reply.error == 0 && reply.lag != 0) {
         // Southbridge writes are shifted now, a log write could damage the disk
         EnableFidOptions(false, false, false);
         wxMessageBox(wxString::Format(_("I/O lag %lu after the change.\nPress the reset button now, do not shut down Windows."), reply.lag),
@@ -652,7 +652,10 @@ void TweaksPanel::ApplyFidDriver(int targetFid) {
                                       reply.fidVidLow, reply.northbridgeE0, reply.northbridgeE4, reply.lag,
                                       reply.tscHigh, reply.tscLow));
         if (reply.error != 0) {
-            problem = wxString::Format(_("refused: %s"), FidChg::ErrorText(reply.error));
+            problem = FidChg::ErrorText(reply.error);
+            if (reply.error == FidChg::ERROR_BELOW_MIN) {
+                problem += _(". The BIOS SMI method accepts them");
+            }
         } else {
             int now = FidChg::CurrentFid(reply.fidVidLow);
             fidStatus += wxString::Format(_(" -> now %s, FID %02Xh"), FidText(now), now);

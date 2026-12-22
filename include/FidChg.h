@@ -16,6 +16,9 @@ const DWORD SGTC_MIN          = 0x1000;
 const DWORD SGTC_MAX          = 0xFFFFF;
 const int   MIN_RATIO         = 50;         // 5.0x, in fid_codes units
 
+const DWORD ERROR_BELOW_MIN   = 6;
+const DWORD ERROR_ABOVE_MAX   = 7;
+
 const DWORD IOCTL_STATUS  = CTL_CODE(0x8001, 0x800, METHOD_BUFFERED, FILE_READ_ACCESS);
 const DWORD IOCTL_SET_FID = CTL_CODE(0x8001, 0x801, METHOD_BUFFERED, FILE_WRITE_ACCESS);
 
@@ -78,8 +81,8 @@ inline const char* ErrorText(DWORD error) {
         "northbridge is not 10DE:01E0",
         "MSR C0010104 invalid or changed",
         "MSR C0010103 invalid or changed",
-        "FID unknown or below 5x",
-        "FID above the CPU maximum",
+        "fidchg.sys refuses multipliers below 5x, no change made",
+        "fidchg.sys refuses multipliers above the CPU maximum, no change made",
         "CPU is not a K7 with FID control",
         "SGTC out of range",
         "no free page directory entry",
