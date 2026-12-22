@@ -1,6 +1,7 @@
 #include "TweaksPanel.h"
 #include "Constants.h"
 #include "ols/OlsApiInitExt.h"
+#include "FidSmi.h"
 #include "../../utils/Utils.h"
 #include <algorithm>
 #include "wx/filename.h"
@@ -98,7 +99,13 @@ TweaksPanel::TweaksPanel(wxWindow* parent, Cpu* cpu)
       spinSgtc(NULL),
       checkClkCtl(NULL),
       checkIdleTimeout(NULL),
-      buttonApplyFid(NULL) {
+      buttonApplyFid(NULL),
+      fidNote(NULL),
+      fidGroup(NULL),
+      fidSmiChecked(false),
+      fidSmiPresent(false),
+      fidSmiMax(-1),
+      fidSmiStart(-1) {
 
     const cpu_info_t& cpuInfo = cpuReference->GetCpuInfo();
     isK7 = cpuInfo.isAmd && cpuInfo.family == 6;
@@ -306,6 +313,7 @@ static bool CompareFidByRatio(int a, int b) {
 
 void TweaksPanel::AddFidControls(wxSizer* mainSizer) {
     wxStaticBoxSizer* groupSizer = new wxStaticBoxSizer(wxVERTICAL, this, _("Multiplier (FID)"));
+    fidGroup = groupSizer;
 
     wxFlexGridSizer* statusGrid = new wxFlexGridSizer(1, 6, TWEAKS_PANEL_ROW_SPACING, 5);
     textFidCurrent = new TReadonlyTextBox(this, wxEmptyString, 50);
@@ -374,8 +382,141 @@ void TweaksPanel::AddFidControls(wxSizer* mainSizer) {
     mainSizer->Add(groupSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5);
 }
 
+static wxString FidText(int fid) {
+    return FidSmi::IsFid(fid) ? wxString::Format("x%.1f", fid_codes[fid] / 10.0) : wxString("N/A");
+}
+
+static wxString SmiAnswerText(int answer) {
+    return answer < 0 ? wxString("port access failed") : wxString::Format("%02Xh", answer);
+}
+
+// All multipliers sorted by ratio. Ratios above maxFid are marked, -1 marks none.
+void TweaksPanel::FillTargetFids(int currentFid, int maxFid) {
+    targetFids.clear();
+    choiceTargetFid->Clear();
+
+    for (int fid = 0; fid < (int)COUNT_OF(fid_codes); fid++) {
+        targetFids.push_back(fid);
+    }
+    std::sort(targetFids.begin(), targetFids.end(), CompareFidByRatio);
+
+    for (size_t i = 0; i < targetFids.size(); i++) {
+        bool aboveMax = maxFid >= 0 && fid_codes[targetFids[i]] > fid_codes[maxFid];
+        choiceTargetFid->Append(FidText(targetFids[i]) + (aboveMax ? " (> max)" : ""));
+        if (targetFids[i] == currentFid) {
+            choiceTargetFid->SetSelection(i);
+        }
+    }
+}
+
+// Looks for the BIOS SMI handler once, K7 on nForce2 only (Cpu needs an nForce2)
+void TweaksPanel::DetectFidSmi() {
+    if (fidSmiChecked || !isK7) {
+        return;
+    }
+    fidSmiChecked = true;
+    fidSmiPresent = FidSmi::Detect(fidSmiMax);
+
+    wxString line = wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") + " BIOS SMI detect: ";
+    if (!fidSmiPresent) {
+        AppendFidLog(line + "absent, answer=" + SmiAnswerText(fidSmiMax));
+        return;
+    }
+
+    fidSmiStart = FidSmi::Call(FidSmi::QUERY_START);
+    int current = FidSmi::Call(FidSmi::QUERY_CURRENT);
+    AppendFidLog(line + wxString::Format("present, max=%s (%s) start=%s (%s) current=%s (%s)",
+                                         SmiAnswerText(fidSmiMax), FidText(fidSmiMax),
+                                         SmiAnswerText(fidSmiStart), FidText(fidSmiStart),
+                                         SmiAnswerText(current), FidText(current)));
+
+    fidGroup->GetStaticBox()->SetLabel(_("Multiplier (FID) via BIOS SMI"));
+    textFidCurrent->SetToolTip(_("Current FID reported by the BIOS SMI handler"));
+    textFidStart->SetToolTip(_("Startup FID reported by the BIOS SMI handler"));
+    textFidMax->SetToolTip(_("Maximum FID reported by the BIOS SMI handler"));
+    choiceTargetFid->SetToolTip(_("Target multiplier. The CPU limits requests above its maximum."));
+    // Only used by the direct FID_VID_CTL write
+    spinSgtc->Enable(false);
+    checkClkCtl->SetValue(false);
+    checkClkCtl->Enable(false);
+    checkIdleTimeout->SetValue(false);
+    checkIdleTimeout->Enable(false);
+}
+
+void TweaksPanel::RefreshFidSmi() {
+    int current = FidSmi::Call(FidSmi::QUERY_CURRENT);
+
+    textFidCurrent->SetValue(FidText(current));
+    textFidStart->SetValue(FidText(fidSmiStart));
+    textFidMax->SetValue(FidText(fidSmiMax));
+    FillTargetFids(current, -1);
+    choiceTargetFid->Enable(true);
+    buttonApplyFid->Enable(true);
+
+    fidNote->SetLabel(_("The BIOS SMI handler changes the multiplier.\n") +
+                      (fidSmiStatus.empty() ? wxString(_("Every request is logged to " FID_LOG_FILE_NAME " next to the exe."))
+                                            : fidSmiStatus));
+}
+
+void TweaksPanel::ApplyFidSmi(int targetFid) {
+    int before = FidSmi::Call(FidSmi::QUERY_CURRENT);
+    bool same = before == targetFid;
+
+    wxString msg = same
+        ? wxString::Format(_("Target %s is the current multiplier.\nThis still runs a full FID change cycle at the same ratio.\n\n"),
+                           FidText(targetFid))
+        : wxString::Format(_("Change the multiplier from %s to %s via BIOS SMI?\n\n"), FidText(before), FidText(targetFid));
+    msg += _("This is experimental. Save your work first, the system may hard-lock.\n\nContinue?");
+    if (wxMessageBox(msg, _("Confirmation"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES) {
+        return;
+    }
+
+    // Log first: closed and flushed before the SMI is triggered
+    AppendFidLog(wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") +
+                 wxString::Format(" BIOS SMI request: current=%s (%s) target FID=%02Xh (%s)%s",
+                                  SmiAnswerText(before), FidText(before), targetFid, FidText(targetFid),
+                                  same ? " forced" : ""));
+
+    int answer = FidSmi::Switch(targetFid, same);
+    // Without an SMI the data port would still hold the request, so ask again
+    int now = FidSmi::Call(FidSmi::QUERY_CURRENT);
+
+    wxString problem;
+    if (answer == FidSmi::LAG_FAILED) {
+        problem = _("chipset lag check failed");
+    } else if (answer == FidSmi::BAD_REQUEST) {
+        problem = _("request rejected");
+    } else if (!FidSmi::IsFid(answer)) {
+        problem = _("unexpected answer ") + SmiAnswerText(answer);
+    } else if (now != answer) {
+        problem = _("answer and current FID differ");
+    }
+
+    fidSmiStatus = wxString::Format(_("Requested %s -> now %s"), FidText(targetFid), FidText(now));
+    if (FidSmi::IsFid(now)) {
+        fidSmiStatus += wxString::Format(", FID %02Xh", now);
+    }
+    if (!problem.empty()) {
+        fidSmiStatus += " (" + problem + ")";
+    }
+    AppendFidLog(wxString::Format("    answer=%s, current=%s: %s", SmiAnswerText(answer), SmiAnswerText(now), fidSmiStatus));
+
+    RefreshData();
+
+    if (!problem.empty()) {
+        wxMessageBox(fidSmiStatus + _("\nDetails in " FID_LOG_FILE_NAME "."), _("Multiplier"),
+                     wxOK | wxICON_WARNING, this);
+    }
+}
+
 void TweaksPanel::RefreshFid() {
     unsigned long eax, edx;
+
+    DetectFidSmi();
+    if (fidSmiPresent) {
+        RefreshFidSmi();
+        return;
+    }
 
     targetFids.clear();
     choiceTargetFid->Clear();
@@ -419,19 +560,7 @@ void TweaksPanel::RefreshFid() {
     textFidStart->SetValue(wxString::Format("x%.1f", fid_codes[sfid] / 10.0));
     textFidMax->SetValue(wxString::Format("x%.1f", fid_codes[mfid] / 10.0));
 
-    // All target multipliers, sorted by ratio. Ratios above MFID are marked.
-    for (int fid = 0; fid < (int)COUNT_OF(fid_codes); fid++) {
-        targetFids.push_back(fid);
-    }
-    std::sort(targetFids.begin(), targetFids.end(), CompareFidByRatio);
-
-    for (size_t i = 0; i < targetFids.size(); i++) {
-        bool aboveMax = fid_codes[targetFids[i]] > fid_codes[mfid];
-        choiceTargetFid->Append(wxString::Format(aboveMax ? "x%.1f (> max)" : "x%.1f", fid_codes[targetFids[i]] / 10.0));
-        if (targetFids[i] == cfid) {
-            choiceTargetFid->SetSelection(i);
-        }
-    }
+    FillTargetFids(cfid, mfid);
 
     buttonApplyFid->Enable(fidControlSupported && !targetFids.empty());
 }
@@ -480,6 +609,11 @@ void TweaksPanel::OnApplyFidClick(wxCommandEvent& event) {
 
     int selection = choiceTargetFid->GetSelection();
     if (selection == wxNOT_FOUND || selection >= (int)targetFids.size()) {
+        return;
+    }
+
+    if (fidSmiPresent) {
+        ApplyFidSmi(targetFids[selection]);
         return;
     }
 

@@ -70,6 +70,14 @@ private:
     wxStaticText* fidNote;
     wxString normalFidNote;
 
+    // FID change through the BIOS SMI handler, used instead of FID_VID_CTL when present
+    wxStaticBoxSizer* fidGroup;
+    bool fidSmiChecked;
+    bool fidSmiPresent;
+    int fidSmiMax;
+    int fidSmiStart;                 // answer of the startup FID query
+    wxString fidSmiStatus;           // result of the last request
+
     void AddControls();
     void AddVoltageControls(wxSizer* mainSizer);
     void RefreshVoltage();
@@ -77,6 +85,10 @@ private:
     void AddFidControls(wxSizer* mainSizer);
     void RefreshFid();
     bool ApplyIdleTimeout();
+    void DetectFidSmi();
+    void RefreshFidSmi();
+    void ApplyFidSmi(int targetFid);
+    void FillTargetFids(int currentFid, int maxFid);
     void OnApplyFidClick(wxCommandEvent& event);
     void UpdateHighlight(tweak_control_t& tweak);
     void SetChangedFont(wxWindow* window, bool changed);

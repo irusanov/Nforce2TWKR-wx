@@ -6,6 +6,7 @@
 #include <cstdio>
 #include "ClockEstimate.h"
 #include "PciClock.h"
+#include "Constants.h"
 
 #define CHECK(x) do { if (!(x)) { printf("Failed at line %d\n", __LINE__); return 1; } } while (0)
 static int mode;
@@ -39,6 +40,37 @@ _ReadPciConfigDwordEx ReadPciConfigDwordEx = readDword;
 _ReadPciConfigWordEx ReadPciConfigWordEx = readWord;
 _ReadIoPortByte ReadIoPortByte = readPort;
 _WriteIoPortByte WriteIoPortByte = writePort;
+
+// BIOS SMI handler mock: 14x maximum (16h), 11x startup (00h)
+static bool smiPresent, smiLag, portFailure;
+static BYTE smiData, smiCurrent;
+static int smiChanges;
+static BOOL WINAPI readPortEx(WORD port, PBYTE value) {
+    if (portFailure || port != 0x442F) return FALSE;
+    *value = smiData;
+    return TRUE;
+}
+static BOOL WINAPI writePortEx(WORD port, BYTE value) {
+    if (portFailure) return FALSE;
+    if (port == 0x442F) { smiData = value; return TRUE; }
+    if (port != 0x442E || value != 0xB0) return FALSE;
+    if (!smiPresent) return TRUE;
+    if (smiData == 0x40) smiData = smiCurrent;
+    else if (smiData == 0x41) smiData = 0x16;
+    else if (smiData == 0x42) smiData = 0;
+    else if (smiData & 0x60) smiData = 0xFF;
+    else {
+        BYTE fid = smiData & 0x1F;
+        if (fid_codes[fid] > fid_codes[0x16]) fid = 0x16;
+        if (fid != smiCurrent || (smiData & 0x80)) ++smiChanges;
+        smiCurrent = fid;
+        smiData = smiLag ? 0xFE : fid;
+    }
+    return TRUE;
+}
+_ReadIoPortByteEx ReadIoPortByteEx = readPortEx;
+_WriteIoPortByteEx WriteIoPortByteEx = writePortEx;
+#include "FidSmi.h"
 static int writes, blocks, failures;
 static DWORD history[1024];
 static BOOL WINAPI writeByte(DWORD, DWORD reg, BYTE value) {
@@ -82,6 +114,24 @@ int main(int argc, char** argv) {
     pciReg = 0x12344000;
     CHECK(!PciClock::Read(current) && clockWrites == 1);
     puts("PASS PCI clock refresh, unchanged Apply, explicit change and failed reads");
+    const int doubled[32] = {
+        22, 23, 24, 25, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+        6, 38, 8, 40, 26, 27, 28, 42, 30, 44, 32, 33, 34, 36, 46, 48 };
+    for (int i = 0; i < 32; ++i) CHECK(fid_codes[i] == doubled[i] * 5);
+    int answer = 0;
+    CHECK(!FidSmi::Detect(answer) && answer == 0x41);
+    smiPresent = portFailure = true;
+    CHECK(!FidSmi::Detect(answer) && answer == -1);
+    portFailure = false;
+    CHECK(FidSmi::Detect(answer) && answer == 0x16);
+    CHECK(FidSmi::Call(FidSmi::QUERY_START) == 0 && FidSmi::Call(FidSmi::QUERY_CURRENT) == 0 && !smiChanges);
+    CHECK(FidSmi::Switch(0x04, false) == 0x04 && smiChanges == 1);
+    CHECK(FidSmi::Switch(0x04, false) == 0x04 && smiChanges == 1);
+    CHECK(FidSmi::Switch(0x04, true) == 0x04 && smiChanges == 2);
+    CHECK(FidSmi::Switch(0x18, false) == 0x16 && FidSmi::Call(FidSmi::QUERY_CURRENT) == 0x16);
+    smiLag = true;
+    CHECK(FidSmi::Switch(0, false) == FidSmi::LAG_FAILED && FidSmi::Call(FidSmi::QUERY_CURRENT) == 0);
+    puts("PASS BIOS SMI multiplier detect, switch, force, clamp and lag failure");
     Nforce2Pll clock;
     CHECK(clock.init());
     bool active = true;
