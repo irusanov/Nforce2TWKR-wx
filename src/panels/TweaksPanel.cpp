@@ -469,13 +469,16 @@ void TweaksPanel::ApplyFidSmi(int targetFid) {
                                   same ? " forced" : ""));
 
     int answer = FidSmi::Switch(fidSmiPort, targetFid, same);
+    if (answer == FidSmi::LAG_FAILED) {
+        StopAfterLag();
+        return;
+    }
+
     // Without an SMI the data port would still hold the request, so ask again
     int now = FidSmi::Call(fidSmiPort, FidSmi::QUERY_CURRENT);
 
     wxString problem;
-    if (answer == FidSmi::LAG_FAILED) {
-        problem = _("chipset lag check failed");
-    } else if (answer == FidSmi::BAD_REQUEST) {
+    if (answer == FidSmi::BAD_REQUEST) {
         problem = _("request rejected");
     } else if (!FidSmi::IsFid(answer)) {
         problem = _("unexpected answer ") + SmiAnswerText(answer);
@@ -504,6 +507,13 @@ void TweaksPanel::ShowFidResult(const wxString& problem) {
         wxMessageBox(fidStatus + _("\nDetails in " FID_LOG_FILE_NAME "."), _("Multiplier"),
                      wxOK | wxICON_WARNING, this);
     }
+}
+
+// Southbridge writes are shifted now. No port access, no refresh and no log, a write could damage the disk.
+void TweaksPanel::StopAfterLag() {
+    EnableFidOptions(false, false, false);
+    wxMessageBox(_("I/O lag after the change.\nPress the reset button now, do not shut down Windows."),
+                 _("Multiplier"), wxOK | wxICON_ERROR, this);
 }
 
 // target: list and Apply. direct: options of the direct FID_VID_CTL write.
@@ -765,10 +775,7 @@ bool TweaksPanel::ApplyFidLocked(int targetFid) {
     AppendFidLog("    handler supports attempts, sending");
     int answer = FidSmi::Attempt(port, targetFid, same);
     if (answer == FidSmi::LAG_FAILED) {
-        // Southbridge writes are shifted now, a log write could damage the disk
-        EnableFidOptions(false, false, false);
-        wxMessageBox(_("I/O lag after the change.\nPress the reset button now, do not shut down Windows."),
-                     _("Multiplier"), wxOK | wxICON_ERROR, this);
+        StopAfterLag();
         return false;
     }
 

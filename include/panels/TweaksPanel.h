@@ -103,6 +103,7 @@ private:
     void SelectFidMethod();
     void EnableFidOptions(bool target, bool sgtc, bool direct);
     void ShowFidResult(const wxString& problem);
+    void StopAfterLag();
     bool OpenFidDriver(wxString& problem);
     void RefreshFidDriver();
     void ApplyFidDriver(int targetFid);
