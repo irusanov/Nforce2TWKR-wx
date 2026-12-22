@@ -5,18 +5,25 @@
 #include "../utils/Atxp1.h"
 #include <cstdio>
 #include "ClockEstimate.h"
+#include "PciClock.h"
 
 #define CHECK(x) do { if (!(x)) { printf("Failed at line %d\n", __LINE__); return 1; } } while (0)
 static int mode;
 static BYTE enabled;
-static DWORD pll;
+static DWORD pll, pciReg;
+static int clockWrites;
+static bool readFailure;
 static DWORD WINAPI findDevice(WORD, WORD id, BYTE) {
     if (id == 0x01e0) return 0;
     if (id == 0x01ef) return mode == 1 ? 5 : 0xffffffff;
     return mode >= 2 && id == 0x0064 ? 9 : 0xffffffff;
 }
 static BOOL WINAPI readByte(DWORD, DWORD, PBYTE value) { *value = enabled; return TRUE; }
-static BOOL WINAPI readDword(DWORD, DWORD offset, PDWORD value) {
+static BOOL WINAPI readDword(DWORD device, DWORD offset, PDWORD value) {
+    if (device == 3 && offset == 0x78) {
+        *value = pciReg;
+        return !readFailure;
+    }
     *value = offset == 0x48 ? 166666666 : pll;
     return TRUE;
 }
@@ -38,7 +45,12 @@ static BOOL WINAPI writeByte(DWORD, DWORD reg, BYTE value) {
     if (reg == NFORCE2_PLLENABLE) enabled = value;
     return TRUE;
 }
-static BOOL WINAPI writeDword(DWORD, DWORD reg, DWORD value) {
+static BOOL WINAPI writeDword(DWORD device, DWORD reg, DWORD value) {
+    if (device == 3 && reg == 0x78) {
+        ++clockWrites;
+        pciReg = value;
+        return TRUE;
+    }
     if (reg == NFORCE2_PLLADR) return value == 0;
     if (reg != NFORCE2_PLLREG || blocks >= 1024 || failures) return FALSE;
     if (writes++ % 64 == 0) history[blocks++] = value;
@@ -52,6 +64,24 @@ class TestApp : public wxApp {};
 wxIMPLEMENT_APP_NO_MAIN(TestApp);
 int main(int argc, char** argv) {
     setbuf(stdout, NULL);
+    DWORD current = 0;
+    pciReg = 0x1234400c; // 64/12, not the slider divisor
+    for (int i = 0; i < 10; ++i) {
+        CHECK(PciClock::Read(current));
+        unsigned pos = PciClock::Position((current >> 8) & 255, current & 255);
+        CHECK(pos == 80 && PciClock::Apply(pos, pos));
+    }
+    CHECK(clockWrites == 0 && pciReg == 0x1234400c);
+    readFailure = true;
+    CHECK(!PciClock::Read(current) && !PciClock::Apply(80, 81));
+    readFailure = false;
+    CHECK(!PciClock::Apply(79, 81) && !clockWrites);
+    CHECK(PciClock::Apply(80, 81) && clockWrites == 1 && pciReg == 0x1234510f);
+    pciReg = 0xffffffff;
+    CHECK(!PciClock::Read(current) && !PciClock::Apply(81, 80));
+    pciReg = 0x12344000;
+    CHECK(!PciClock::Read(current) && clockWrites == 1);
+    puts("PASS PCI clock refresh, unchanged Apply, explicit change and failed reads");
     Nforce2Pll clock;
     CHECK(clock.init());
     bool active = true;

@@ -3,6 +3,7 @@
 #include "ols/OlsApiInitExt.h"
 #include "Constants.h"
 #include "ClockEstimate.h"
+#include "PciClock.h"
 #include "../utils/CPUDetection.h"
 #include "../utils/Utils.h"
 
@@ -46,38 +47,10 @@ unsigned int Cpu::GetFID() {
 }
 
 void Cpu::RefreshPciFrequency() {
-    timing_def_t def;
-    unsigned int pciAddress, regValue, value;
-
-    // Get current PCI bus frequency
-    def = Utils::GetDefByName(chipsetTimingDefs, COUNT_OF(chipsetTimingDefs), "PCIFrequency");
-    pciAddress = Utils::MakePciAddress(def.bus, def.device, def.fn, def.reg);
-    regValue = Utils::ReadPciReg(pciAddress);
-    value = Utils::GetBits(regValue, def.offset, def.bits);
-
-    cpuInfo.pciDiv = value & 0xff;
-    cpuInfo.pciMul = value >> 8 & 0xff;
-
-    // First write?
-    if (cpuInfo.pciDiv != 0xf && cpuInfo.pciDiv != 0) {
-        unsigned int newMul = (cpuInfo.pciMul * 0xf) / cpuInfo.pciDiv;
-        cpuInfo.pciDiv = 0xf;
-        cpuInfo.pciMul = newMul;
-
-        WritePciFrequency(cpuInfo.pciMul << 8 | cpuInfo.pciDiv);
-    }
-}
-
-void Cpu::WritePciFrequency(unsigned int value) {
-    timing_def_t def;
-    unsigned int pciAddress, regValue;
-
-    def = Utils::GetDefByName(chipsetTimingDefs, COUNT_OF(chipsetTimingDefs), "PCIFrequency");
-    pciAddress = Utils::MakePciAddress(def.bus, def.device, def.fn, def.reg);
-    regValue = Utils::ReadPciReg(pciAddress);
-
-    regValue = Utils::SetBits(regValue, def.offset, def.bits, value);
-    Utils::WritePciReg(pciAddress, regValue);
+    DWORD reg = 0;
+    if (!PciClock::Read(reg)) reg = 0;
+    cpuInfo.pciDiv = reg & 255;
+    cpuInfo.pciMul = (reg >> 8) & 255;
 }
 
 // Refresh frequency related parameters

@@ -14,7 +14,6 @@ public:
     void RefreshPciFrequency();
     void RefreshCpuSpeed();
     void RefreshClockEstimate();
-    static void WritePciFrequency(unsigned int value);
 
 protected:
     cpu_info_t cpuInfo;

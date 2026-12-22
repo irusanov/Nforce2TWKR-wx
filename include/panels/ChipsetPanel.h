@@ -17,16 +17,17 @@ public:
     void SyncFsb();
     double GetTargetFsb();
     void SetTargetFsb(double fsb);
-    int GetTargetPci();
+    bool ApplyPciClock();
 
 private:
     Cpu* cpuReference;
     double targetFsb;
     double refreshedFsb;
+    unsigned refreshedPci;
 
     void AddControls();
     void UpdatePllSlider(double fsb);
-    void UpdatePciSlider(unsigned int mul);
+    void UpdatePciSlider(unsigned int mul, unsigned int div = 15);
 
     void OnPciSliderChange(wxScrollEvent& event);
     void OnButtonPciPrevClick(wxCommandEvent& event);

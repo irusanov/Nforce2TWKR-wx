@@ -83,6 +83,7 @@ TweaksPanel::TweaksPanel(wxWindow* parent, Cpu* cpu)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL, wxPanelNameStr),
       cpuReference(cpu),
       isK7(false),
+      voltageChecked(false),
       savedVcoreSelection(wxNOT_FOUND),
       textVoltageStatus(NULL),
       choiceVcore(NULL),
@@ -96,6 +97,7 @@ TweaksPanel::TweaksPanel(wxWindow* parent, Cpu* cpu)
       choiceTargetFid(NULL),
       spinSgtc(NULL),
       checkClkCtl(NULL),
+      checkIdleTimeout(NULL),
       buttonApplyFid(NULL) {
 
     const cpu_info_t& cpuInfo = cpuReference->GetCpuInfo();
@@ -104,13 +106,9 @@ TweaksPanel::TweaksPanel(wxWindow* parent, Cpu* cpu)
     fidControlFlag = isK7 && HasFidControl();
     fidControlSupported = isK7;
 
-    // The ATXP1 is only looked for on K7 systems (it lives on the nForce2 SMBus)
-    if (isK7) {
-        atxp1.Detect();
-    }
-
+    // OnPageChanged refreshes this panel when the CPU tab is first selected.
     AddControls();
-    RefreshData();
+    choiceVcore->Disable();
 }
 
 bool TweaksPanel::ReadMsr(unsigned int msr, unsigned long& eax, unsigned long& edx) {
@@ -130,21 +128,7 @@ bool TweaksPanel::GetBit(unsigned long eax, unsigned long edx, int bit) {
 void TweaksPanel::AddVoltageControls(wxSizer* mainSizer) {
     wxStaticBoxSizer* groupSizer = new wxStaticBoxSizer(wxVERTICAL, this, _("CPU Voltage"));
 
-    if (atxp1.IsPresent()) {
-        textVoltageStatus = new wxStaticText(this, wxID_ANY,
-                                             wxString::Format(_("ATXP1 voltage controller (SMBus %04X, address %02X)"),
-                                                     atxp1.GetSmbusBase(), atxp1.GetAddress()));
-    } else {
-        wxString why;
-        if (!isK7) why = _("ATXP1 detection requires a K7 CPU.");
-        else switch (atxp1.Status()) {
-            case Atxp1::NoController: why = _("ATXP1 unavailable. No supported nForce2 SMBus controller."); break;
-            case Atxp1::NoBase: why = _("ATXP1 unavailable. No readable SMBus I/O base."); break;
-            case Atxp1::NoResponse: why = _("ATXP1 unavailable. No SMBus reply at 37h or 4Eh."); break;
-            default: why = _("SMBus replied, but the ATXP1 identification check failed."); break;
-        }
-        textVoltageStatus = new wxStaticText(this, wxID_ANY, why);
-    }
+    textVoltageStatus = new wxStaticText(this, wxID_ANY, _("Voltage controller not checked."));
     groupSizer->Add(textVoltageStatus, 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
 
     // VCore selection: first item restores the CPU VID, then 1.850 V - 1.100 V
@@ -181,7 +165,29 @@ void TweaksPanel::AddVoltageControls(wxSizer* mainSizer) {
     mainSizer->Add(groupSizer, 0, wxEXPAND | wxALL, 5);
 }
 
+void TweaksPanel::DetectVoltageController() {
+    // SMBus probing is unrelated to reading chipset timings or clocks.
+    voltageChecked = true;
+    if (isK7) atxp1.Detect();
+    if (atxp1.IsPresent()) {
+        textVoltageStatus->SetLabel(wxString::Format(_("ATXP1 voltage controller (SMBus %04X, address %02X)"),
+                                                     atxp1.GetSmbusBase(), atxp1.GetAddress()));
+    } else {
+        wxString why;
+        if (!isK7) why = _("ATXP1 detection requires a K7 CPU.");
+        else switch (atxp1.Status()) {
+            case Atxp1::NoController: why = _("ATXP1 unavailable. No supported nForce2 SMBus controller."); break;
+            case Atxp1::NoBase: why = _("ATXP1 unavailable. No readable SMBus I/O base."); break;
+            case Atxp1::NoResponse: why = _("ATXP1 unavailable. No SMBus reply at 37h or 4Eh."); break;
+            default: why = _("SMBus replied, but the ATXP1 identification check failed."); break;
+        }
+        textVoltageStatus->SetLabel(why);
+    }
+    Layout();
+}
+
 void TweaksPanel::RefreshVoltage() {
+    if (!voltageChecked) DetectVoltageController();
     // FID/VID status from the CPU (read only)
     unsigned long eax, edx;
 
@@ -288,10 +294,10 @@ bool TweaksPanel::AppendFidLog(const wxString& line) {
     wxCharBuffer buffer = text.mb_str();
     DWORD written = 0;
     BOOL ok = WriteFile(file, buffer.data(), (DWORD)strlen(buffer.data()), &written, NULL);
-    FlushFileBuffers(file);
+    BOOL flushed = FlushFileBuffers(file);
     CloseHandle(file);
 
-    return ok != FALSE;
+    return ok && flushed && written == strlen(buffer.data());
 }
 
 static bool CompareFidByRatio(int a, int b) {
@@ -339,6 +345,12 @@ void TweaksPanel::AddFidControls(wxSizer* mainSizer) {
     checkClkCtl->SetValue(false);
     groupSizer->Add(checkClkCtl, 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
 
+    checkIdleTimeout = new wxCheckBox(this, wxID_ANY, _("Apply NVIDIA 80 ns idle timeout workaround"));
+    checkIdleTimeout->SetValue(false);
+    checkIdleTimeout->SetToolTip(_("Sets D0F0 6Ch bits 23:16 to 01h before a confirmed multiplier change. "
+                                   "Unchecking leaves the current register unchanged. Reboot for a baseline test."));
+    groupSizer->Add(checkIdleTimeout, 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
+
     wxString noteText;
     if (!isK7) {
         noteText = _("Not a K7 CPU, multiplier change is disabled.");
@@ -355,6 +367,7 @@ void TweaksPanel::AddFidControls(wxSizer* mainSizer) {
         choiceTargetFid->Enable(false);
         spinSgtc->Enable(false);
         checkClkCtl->Enable(false);
+        checkIdleTimeout->Enable(false);
         buttonApplyFid->Enable(false);
     }
 
@@ -371,6 +384,7 @@ void TweaksPanel::RefreshFid() {
     choiceTargetFid->Enable(readable);
     spinSgtc->Enable(readable);
     checkClkCtl->Enable(readable);
+    checkIdleTimeout->Enable(readable && fidControlFlag);
     if (!readable) {
         if (isK7) cpuReference->RefreshClockEstimate();
         const cpu_info_t& cpu = cpuReference->GetCpuInfo();
@@ -422,6 +436,43 @@ void TweaksPanel::RefreshFid() {
     buttonApplyFid->Enable(fidControlSupported && !targetFids.empty());
 }
 
+// nForce2 FID_Change enable, distinct from the disconnect controls at 6Ch.
+static bool EnableNorthbridgeFidChange() {
+    const DWORD enable = 1UL << 28;
+    DWORD id, value;
+    if (!ReadPciConfigDwordEx(0, 0, &id) || id != 0x01E010DE ||
+        !ReadPciConfigDwordEx(0, 0xE4, &value) || value == 0xFFFFFFFF)
+        return false;
+    if (value & enable)
+        return true;
+    return WritePciConfigDwordEx(0, 0xE4, value | enable) &&
+           ReadPciConfigDwordEx(0, 0xE4, &value) && value != 0xFFFFFFFF && (value & enable);
+}
+
+// Linux pci_fixup_nforce2: preserve the disconnect controls and change only SYSTEM_IDLE_TIMEOUT.
+bool TweaksPanel::ApplyIdleTimeout() {
+    DWORD id, before, after;
+    if (!ReadPciConfigDwordEx(0, 0, &id) || id != 0x01E010DE ||
+        !ReadPciConfigDwordEx(0, 0x6C, &before) || before == 0xFFFFFFFF) {
+        AppendFidLog("80 ns D0F0 6Ch before=unavailable (device or register check failed)");
+        return false;
+    }
+    const DWORD target = (before & 0xFF00FFFFUL) | 0x00010000UL;
+    if (!AppendFidLog(wxString::Format("%s 80 ns D0F0 6Ch before=%08lX target=%08lX",
+            wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S"), before, target)))
+        return false;
+
+    const bool changed = before != target;
+    const bool ok = !changed || WritePciConfigDwordEx(0, 0x6C, target);
+    if (!ReadPciConfigDwordEx(0, 0x6C, &after) || after == 0xFFFFFFFF) {
+        AppendFidLog("    80 ns D0F0 6Ch after=unavailable (readback failed)");
+        return false;
+    }
+    return AppendFidLog(wxString::Format("    80 ns D0F0 6Ch after=%08lX (%s)", after,
+            !ok ? "write failed" : after != target ? "readback mismatch" :
+            changed ? "verified" : "already set")) && ok && after == target;
+}
+
 void TweaksPanel::OnApplyFidClick(wxCommandEvent& event) {
     if (!fidControlSupported) {
         return;
@@ -459,11 +510,27 @@ void TweaksPanel::OnApplyFidClick(wxCommandEvent& event) {
         msg = wxString::Format(_("Change the multiplier from x%.1f to x%.1f?\n\n"), fid_codes[cfid] / 10.0, fid_codes[targetFid] / 10.0);
     }
     if (!fidControlFlag) {
-        msg += _("The CPU reports no FID control, the write may fault or be ignored.\n");
+        wxMessageBox(_("The CPU does not report FID control. Northbridge FID change was not enabled."),
+                     _("Multiplier"), wxOK | wxICON_WARNING, this);
+        return;
     }
-    msg += _("This is experimental. The system may hard-lock and need a reset,\n"
+    if (checkIdleTimeout->GetValue())
+        msg += _("Set the NVIDIA idle timeout to 80 ns first. This does not prevent I/O corruption.\n");
+    msg += _("This enables northbridge FID change (E4h bit 28). The standard transition can corrupt subsequent I/O even if the multiplier changes.\n"
+             "The system may hard-lock and need a reset,\n"
              "unsaved work in other programs can be lost.\n\nContinue?");
     if (wxMessageBox(msg, _("Confirmation"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES) {
+        return;
+    }
+
+    if (checkIdleTimeout->GetValue() && !ApplyIdleTimeout()) {
+        wxMessageBox(_("Could not verify or log the 80 ns idle timeout. Multiplier change cancelled. Check fidchange.log."),
+                     _("Multiplier"), wxOK | wxICON_ERROR, this);
+        return;
+    }
+    if (!EnableNorthbridgeFidChange()) {
+        wxMessageBox(_("Could not verify nForce2 FID change enable (10DE:01E0, E4h bit 28). Multiplier change cancelled."),
+                     _("Multiplier"), wxOK | wxICON_ERROR, this);
         return;
     }
 
@@ -480,7 +547,7 @@ void TweaksPanel::OnApplyFidClick(wxCommandEvent& event) {
     unsigned int d0f0_f0 = Utils::ReadPciReg(Utils::MakePciAddress(0, 0, 0, 0xF0));
     wxString time = wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S");
 
-    // Log first: closed and flushed before anything is written
+    // Close and flush the log before writing the CPU MSRs
     wxString clkAfter = useClkCtl ? wxString::Format("%08lX:%08X", clkEdx, FID_CLK_CTL_VALUE) : wxString("unchanged");
     AppendFidLog(wxString::Format("%s CFID=%02X (x%.1f) target FID=%02X (x%.1f) CVID=%02X SGTC=%lu (%d us * %d MHz) "
                                   "CLK_CTL before=%s after=%s D0F0 6Ch=%08X F0h=%08X FIDctl=%d",

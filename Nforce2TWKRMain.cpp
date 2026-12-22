@@ -393,7 +393,11 @@ void Nforce2TWKRFrame::OnApplyButtonClick(wxCommandEvent& event) {
         Registers::WriteTimings(chipsetTimingDefs, COUNT_OF(chipsetTimingDefs), false);
         Registers::WriteTimings(s2kTimings, COUNT_OF(s2kTimings), false);
         Registers::WriteBusDisconnect();
-        cpu->WritePciFrequency(chipsetPanel->GetTargetPci() << 8 | 0xf);
+        if (!chipsetPanel->ApplyPciClock()) {
+            wxMessageBox(_("PCI clock could not be verified or changed. FSB was left unchanged."), _("PCI clock"), wxOK | wxICON_ERROR, this);
+            chipsetPanel->RefreshData();
+            return;
+        }
         double targetFsb = chipsetPanel->GetTargetFsb();
         int targetPll = cpu->GetPll().GetPllFromFsb(targetFsb);
         if (targetFsb != 0 && targetPll != 0) {

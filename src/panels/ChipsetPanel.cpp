@@ -1,3 +1,4 @@
+#include "PciClock.h"
 #include "ChipsetPanel.h"
 #include "ClockEstimate.h"
 #include "../../utils/Nforce2Pll.h"
@@ -38,7 +39,7 @@ static wxButton* CreateArrowButton(wxWindow* parent, bool pointLeft) {
 
 ChipsetPanel::ChipsetPanel(wxWindow* parent, Cpu* cpu)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL, wxPanelNameStr),
-      cpuReference(cpu), targetFsb(0), refreshedFsb(0) {
+      cpuReference(cpu), targetFsb(0), refreshedFsb(0), refreshedPci(0) {
     AddControls();
     RefreshData();
 }
@@ -185,8 +186,18 @@ void ChipsetPanel::AddControls() {
     buttonPllPrev->Bind(wxEVT_BUTTON, &ChipsetPanel::OnButtonPllPrevClick, this);
 }
 
-void ChipsetPanel::UpdatePciSlider(unsigned int mul) {
-    double pci = (mul / 15.0) * 6.25;
+void ChipsetPanel::UpdatePciSlider(unsigned int mul, unsigned int div) {
+    const unsigned position = PciClock::Position(mul, div);
+    if (!position || position > 255) {
+        pciSlider->Disable();
+        buttonPciPrev->Disable();
+        buttonPciNext->Disable();
+        pciSliderValue->SetValue("N/A");
+        return;
+    }
+    pciSlider->Enable();
+    double pci = (mul * 6.25) / div;
+    mul = position;
     double agp = pci * 2.0;
 
     if (mul < static_cast<unsigned int>(pciSlider->GetMin())) {
@@ -222,7 +233,9 @@ void ChipsetPanel::UpdatePllSlider(double fsb) {
 
 void ChipsetPanel::RefreshData() {
     cpuReference->RefreshCpuSpeed();
-    UpdatePciSlider(cpuReference->GetCpuInfo().pciMul);
+    const cpu_info_t& info = cpuReference->GetCpuInfo();
+    refreshedPci = PciClock::Position(info.pciMul, info.pciDiv);
+    UpdatePciSlider(info.pciMul, info.pciDiv);
     refreshedFsb = targetFsb; // explicit Refresh or Apply discards the old target
     SyncFsb();
 }
@@ -262,8 +275,8 @@ void ChipsetPanel::OnButtonPciNextClick(wxCommandEvent& event){
     UpdatePciSlider(pciSlider->GetValue() + 1);
 }
 
-int ChipsetPanel::GetTargetPci() {
-    return pciSlider->GetValue();
+bool ChipsetPanel::ApplyPciClock() {
+    return !pciSlider->IsEnabled() || PciClock::Apply(refreshedPci, pciSlider->GetValue());
 }
 
 // Pll

@@ -43,6 +43,8 @@ private:
 
     Cpu* cpuReference;
     bool isK7;
+    bool voltageChecked;
+    void DetectVoltageController();
     std::vector<tweak_control_t> tweaks;
 
     // CPU voltage through the ATXP1 voltage controller (same method as 8rdavcore)
@@ -63,6 +65,7 @@ private:
     wxChoice* choiceTargetFid;
     wxSpinCtrl* spinSgtc;
     wxCheckBox* checkClkCtl;
+    wxCheckBox* checkIdleTimeout;
     wxButton* buttonApplyFid;
     wxStaticText* fidNote;
     wxString normalFidNote;
@@ -73,6 +76,7 @@ private:
     bool ApplyVoltage();
     void AddFidControls(wxSizer* mainSizer);
     void RefreshFid();
+    bool ApplyIdleTimeout();
     void OnApplyFidClick(wxCommandEvent& event);
     void UpdateHighlight(tweak_control_t& tweak);
     void SetChangedFont(wxWindow* window, bool changed);
