@@ -75,19 +75,19 @@ inline const char* Problem(const Status& s) {
 
 inline const char* ErrorText(DWORD error) {
     static const char* const texts[] = {
-        "ok",
-        "interface version mismatch",
+        "done",
+        "driver uses another interface version",
         "arm page unreachable",
         "northbridge is not 10DE:01E0",
         "MSR C0010104 invalid or changed",
         "MSR C0010103 invalid or changed",
         "fidchg.sys refuses multipliers below 5x, no change made",
         "fidchg.sys refuses multipliers above the CPU maximum, no change made",
-        "CPU is not a K7 with FID control",
-        "SGTC out of range",
-        "no free page directory entry",
+        "this CPU can't change its multiplier",
+        "SGTC value not accepted",
+        "no room to map the arm page",
     };
-    return error < sizeof(texts) / sizeof(texts[0]) ? texts[error] : "unknown error";
+    return error < sizeof(texts) / sizeof(texts[0]) ? texts[error] : "unrecognised driver answer";
 }
 
 inline DWORD Sgtc(int microseconds, int fsbMhz) {

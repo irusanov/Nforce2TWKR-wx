@@ -693,7 +693,7 @@ void TweaksPanel::ApplyFidLocked(int targetFid) {
 
     if (fidMethod == FID_METHOD_DRIVER) {
         AppendFidLog(time + " attempt on a locked CPU, fidchg.sys");
-        ShowFidResult(wxString::Format(_("fidchg.sys refuses this CPU: %s. Not loaded"), FidChg::ErrorText(8)));
+        ShowFidResult(wxString::Format(_("%s, fidchg.sys not loaded"), FidChg::ErrorText(8)));
         return;
     }
 

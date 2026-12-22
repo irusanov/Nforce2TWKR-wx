@@ -1,0 +1,18 @@
+Nforce2 TWKR
+Copyright (c) 2024 Ivan Rusanov
+Source code: https://github.com/irusanov/Nforce2TWKR-wx
+
+The program as built (Nforce2TWKR.exe) includes GPL-2.0-only code and is
+distributed under the GNU General Public License, version 2 only. See
+LICENSE-GPL-2.0.txt.
+
+- utils/Nforce2Pll.cpp is a partial port of the Linux cpufreq-nforce2 driver,
+  (C) 2004-2006 Sebastian Witt, GPL-2.0-only.
+- utils/Atxp1.cpp and utils/Atxp1.h are based on the Linux drivers
+  i2c-nforce2, atxp1 and hwmon-vid.
+- include/Constants.h has macros and a table taken from the Linux kernel.
+
+The author's own source files are under the MIT license, see LICENSE.
+
+WinRing0 (dll, sys and vxd files, include/ols) is Copyright (c) 2007-2009
+OpenLibSys.org, under the modified BSD license. See LICENSE-WinRing0.txt.
