@@ -320,7 +320,7 @@ void TweaksPanel::AddFidControls(wxSizer* mainSizer) {
 
     checkIdleTimeout = new wxCheckBox(this, wxID_ANY, _("Apply NVIDIA 80 ns idle timeout workaround"));
     checkIdleTimeout->SetValue(false);
-    checkIdleTimeout->Enable(false);     // no method uses it
+    checkIdleTimeout->Hide();            // no method uses it, the sizer skips hidden controls
     checkIdleTimeout->SetToolTip(_("Sets D0F0 6Ch bits 23:16 to 01h before a confirmed multiplier change. "
                                    "Unchecking leaves the current register unchanged. Reboot for a baseline test."));
     groupSizer->Add(checkIdleTimeout, 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
