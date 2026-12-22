@@ -49,6 +49,7 @@ _WriteIoPortByte WriteIoPortByte = writePort;
 static bool smiPresent, smiLag, portFailure;
 static BYTE smiData, smiCurrent;
 static int smiChanges, smiCommands;
+static bool lockedCpu, oldHandler, hung;
 static WORD smiPort = 0x442E;
 static bool unstable;
 static BOOL WINAPI readPortEx(WORD port, PBYTE value) {
@@ -63,6 +64,14 @@ static BOOL WINAPI writePortEx(WORD port, BYTE value) {
     if (port != smiPort || value != 0xB0) return FALSE;
     ++smiCommands;
     if (!smiPresent) return TRUE;
+    const BYTE request = smiData & 0x7F;
+    if (oldHandler && request >= 0x20 && !(smiData >= 0x40 && smiData <= 0x42)) { smiData = 0xFF; return TRUE; }
+    if (lockedCpu) {
+        if (oldHandler) hung = true;    // faults on the FID MSRs
+        else smiData = (smiData & 0x60) == 0x20 ? 0xFB : 0xFC;
+        return TRUE;
+    }
+    if (request >= 0x20 && request < 0x40) smiData &= 0x9F;     // a plain switch on this CPU
     if (smiData == 0x40) smiData = smiCurrent;
     else if (smiData == 0x41) smiData = 0x16;
     else if (smiData == 0x42) smiData = 0;
@@ -188,6 +197,27 @@ int main(int argc, char** argv) {
     CHECK(FidSmi::Switch(smiPort, 0x18, false) == 0x16 && FidSmi::Call(smiPort, FidSmi::QUERY_CURRENT) == 0x16);
     smiLag = true;
     CHECK(FidSmi::Switch(smiPort, 0, false) == FidSmi::LAG_FAILED && FidSmi::Call(smiPort, FidSmi::QUERY_CURRENT) == 0);
+    smiLag = false;
+    lockedCpu = true;
+    CHECK(FidSmi::CheckAttempt(smiPort) == FidSmi::Supported);
+    CHECK(FidSmi::Attempt(smiPort, 0x16, false) == FidSmi::CPU_REFUSED && smiData == 0xFB);
+    CHECK(FidSmi::Attempt(smiPort, 0, true) == FidSmi::CPU_REFUSED);
+    CHECK(FidSmi::Call(smiPort, FidSmi::QUERY_CURRENT) == FidSmi::NO_FID_CONTROL);
+    oldHandler = true;
+    CHECK(FidSmi::CheckAttempt(smiPort) == FidSmi::HandlerTooOld);
+    for (int i = 0; i < 32; ++i)
+        CHECK(FidSmi::Attempt(smiPort, i, i & 1) == FidSmi::BAD_REQUEST);
+    CHECK(!hung);
+    FidSmi::Call(smiPort, FidSmi::QUERY_MAX);
+    CHECK(hung);                        // the mock does catch what must not be sent
+    smiPresent = false;
+    CHECK(FidSmi::CheckAttempt(smiPort) == FidSmi::NoHandler);
+    portFailure = true;
+    CHECK(FidSmi::CheckAttempt(smiPort) == FidSmi::PortFailed);
+    portFailure = oldHandler = lockedCpu = false;
+    smiPresent = true;
+    CHECK(FidSmi::Attempt(smiPort, 5, false) == 5 && smiCurrent == 5);
+    puts("PASS attempts on a locked CPU with new, old and no handler");
     smiPort = 0x142E;
     CHECK(FidSmi::Detect(smiPort, answer) && answer == 0x16);
     puts("PASS BIOS SMI multiplier detect, switch, force, clamp and lag failure");

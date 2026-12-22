@@ -61,7 +61,7 @@ private:
     TReadonlyTextBox* textFidVidStatus;
 
     // On-the-fly multiplier (FID) change through FID_VID_CTL (mobile K7 with FID control)
-    bool fidControlFlag;             // FidControl::Supported, no FID access of any kind without it
+    bool fidControlFlag;             // FidControl::Supported, without it only a confirmed attempt
     std::vector<int> targetFids;     // FID code for each choiceTargetFid item
     TReadonlyTextBox* textFidCurrent;
     TReadonlyTextBox* textFidStart;
@@ -106,6 +106,9 @@ private:
     bool OpenFidDriver(wxString& problem);
     void RefreshFidDriver();
     void ApplyFidDriver(int targetFid);
+    int LockedFid();
+    void RefreshFidLocked();
+    bool ApplyFidLocked(int targetFid);
     void DetectFidSmi();
     void RefreshFidSmi();
     void ApplyFidSmi(int targetFid);

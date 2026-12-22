@@ -16,6 +16,14 @@ const BYTE QUERY_MAX     = 0x41;
 const BYTE QUERY_START   = 0x42;
 const BYTE FORCE         = 0x80;    // run the change even if the FID is the current one
 
+// For a CPU without FID control. Older handlers hang on every request above on such a
+// CPU, but answer these two with BAD_REQUEST before they access an MSR.
+const BYTE ATTEMPT       = 0x20;    // + FID, the handler catches the fault of the CPU
+const BYTE CHECK_ATTEMPT = 0x50;    // no action, NO_FID_CONTROL if ATTEMPT is supported
+
+const BYTE CPU_REFUSED   = 0xFB;    // attempt: the CPU faulted, nothing changed
+const BYTE NO_FID_CONTROL = 0xFC;
+const BYTE ADDRESS_BAD   = 0xFD;    // special cycle address not usable, nothing changed
 const BYTE LAG_FAILED    = 0xFE;    // changed, but the chipset lag check failed
 const BYTE BAD_REQUEST   = 0xFF;
 
@@ -51,6 +59,18 @@ inline bool Detect(WORD port, int& maxAnswer) {
 
 inline int Switch(WORD port, int fid, bool force) {
     return Call(port, (BYTE)((fid & 0x1F) | (force ? FORCE : 0)));
+}
+
+enum AttemptSupport { Supported, HandlerTooOld, NoHandler, PortFailed };
+
+inline AttemptSupport CheckAttempt(WORD port) {
+    int answer = Call(port, CHECK_ATTEMPT);
+    return answer < 0 ? PortFailed : answer == NO_FID_CONTROL ? Supported :
+           answer == BAD_REQUEST ? HandlerTooOld : NoHandler;
+}
+
+inline int Attempt(WORD port, int fid, bool force) {
+    return Call(port, (BYTE)(ATTEMPT | (fid & 0x1F) | (force ? FORCE : 0)));
 }
 
 } // namespace FidSmi

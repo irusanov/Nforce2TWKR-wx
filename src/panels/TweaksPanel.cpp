@@ -673,9 +673,9 @@ void TweaksPanel::SelectFidMethod() {
 
     // A locked CPU faults on the FID MSRs. In the SMI handler that hangs the system.
     if (!fidControlFlag) {
-        fidUnavailable = _("Multiplier change unavailable:\nthe CPU has no FID control (locked desktop CPU).");
+        fidActive = fidMethod == FID_METHOD_DIRECT ? FID_METHOD_DIRECT : FID_METHOD_AUTO;
         AppendFidLog(wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") +
-                     wxString::Format(" CPUID=%08X without FID control: no SMI sent, no driver loaded, multiplier change disabled",
+                     wxString::Format(" CPUID=%08X without FID control: no SMI sent, no driver loaded, only confirmed attempts",
                                       cpuReference->GetCpuInfo().cpuid));
         return;
     }
@@ -702,6 +702,108 @@ void TweaksPanel::SelectFidMethod() {
     }
 }
 
+// Multiplier of a CPU without FID control as a FID code, -1 if unknown
+int TweaksPanel::LockedFid() {
+    int ratio = (int)(cpuReference->GetCpuInfo().multi * 2 + 0.5) * 5;
+    for (int fid = 0; fid < (int)COUNT_OF(fid_codes); fid++) {
+        if (fid_codes[fid] == ratio) return fid;
+    }
+    return -1;
+}
+
+// Shows the tab without an SMI or a FID MSR access
+void TweaksPanel::RefreshFidLocked() {
+    bool direct = fidActive == FID_METHOD_DIRECT;
+
+    cpuReference->RefreshClockEstimate();
+    const cpu_info_t& cpu = cpuReference->GetCpuInfo();
+    textFidCurrent->SetValue(cpu.multi <= 0 ? wxString("N/A") : wxString::Format(cpu.usedHwcr ? "x%.1f" : "~x%.1f", cpu.multi));
+    textFidCurrent->SetToolTip(cpu.usedHwcr ? _("Startup multiplier from HWCR") : _("Estimated from the clocks"));
+    textFidStart->SetValue("N/A");
+    textFidMax->SetValue("N/A");
+
+    FillTargetFids(LockedFid(), -1);
+    EnableFidOptions(true, direct, direct);
+    choiceTargetFid->SetToolTip(_("Target multiplier. The CPU will most likely refuse it."));
+    fidGroup->GetStaticBox()->SetLabel(direct ? _("Multiplier (FID), locked CPU, direct MSR (unsafe)") : _("Multiplier (FID), locked CPU"));
+    fidNote->SetLabel(_("CPU reports no multiplier control (locked).\n") +
+                      (fidStatus.empty() ? wxString(_("A change may hang the board.")) : fidStatus));
+}
+
+// Attempt on a CPU without FID control. Returns true if the direct method can go on.
+bool TweaksPanel::ApplyFidLocked(int targetFid) {
+    wxString time = wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S");
+    fidStatus = wxString::Format(_("Requested %s, FID %02Xh"), FidText(targetFid), targetFid);
+
+    if (fidMethod == FID_METHOD_DRIVER) {
+        AppendFidLog(time + " attempt on a locked CPU, fidchg.sys");
+        ShowFidResult(wxString::Format(_("fidchg.sys refuses this CPU: %s. Not loaded"), FidChg::ErrorText(8)));
+        return false;
+    }
+
+    if (wxMessageBox(wxString::Format(_("The CPU reports no multiplier control (locked).\n"
+                                        "Trying to set %s may lock up the system. Save your work first.\n\nTry it anyway?"), FidText(targetFid)),
+                     _("Confirmation"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES) {
+        fidStatus.clear();
+        return false;
+    }
+
+    if (fidActive == FID_METHOD_DIRECT) {
+        unsigned long eax, edx;
+        AppendFidLog(time + wxString::Format(" attempt on a locked CPU, direct MSR: target FID=%02Xh (%s)", targetFid, FidText(targetFid)));
+        if (!ReadMsr(MSR_K7_FID_VID_STATUS, eax, edx)) {
+            ShowFidResult(_("the CPU faulted on MSR C0010042, nothing written"));
+            return false;
+        }
+        AppendFidLog(wxString::Format("    FID_VID_STATUS=%08lX:%08lX is readable, going on", edx, eax));
+        return true;
+    }
+
+    // Only the port the BIOS names, no probing for an attempt
+    WORD port = SmiPort::FromAcpi();
+    bool same = targetFid == LockedFid();
+    AppendFidLog(time + wxString::Format(" attempt on a locked CPU, BIOS SMI port %04Xh: target FID=%02Xh (%s)%s",
+                                         port, targetFid, FidText(targetFid), same ? " forced" : ""));
+    if (!port) {
+        ShowFidResult(_("SMI port not found in the ACPI table, nothing sent"));
+        return false;
+    }
+
+    // Safe with every handler version, the attempt itself is only sent to one that supports it
+    FidSmi::AttemptSupport support = FidSmi::CheckAttempt(port);
+    if (support != FidSmi::Supported) {
+        ShowFidResult(support == FidSmi::HandlerTooOld ? _("BIOS handler too old for forced attempts, nothing changed") :
+                      support == FidSmi::NoHandler ? _("the BIOS has no SMI handler for this, nothing changed") :
+                      _("port access failed"));
+        return false;
+    }
+
+    AppendFidLog("    handler supports attempts, sending");
+    int answer = FidSmi::Attempt(port, targetFid, same);
+    if (answer == FidSmi::LAG_FAILED) {
+        // Southbridge writes are shifted now, a log write could damage the disk
+        EnableFidOptions(false, false, false);
+        wxMessageBox(_("I/O lag after the change.\nPress the reset button now, do not shut down Windows."),
+                     _("Multiplier"), wxOK | wxICON_ERROR, this);
+        return false;
+    }
+
+    AppendFidLog("    answer=" + SmiAnswerText(answer));
+    wxString problem;
+    if (FidSmi::IsFid(answer)) {
+        fidStatus += wxString::Format(_(" -> now %s, FID %02Xh"), FidText(answer), answer);
+        if (answer != targetFid) problem = _("the CPU did not take the requested one");
+    } else if (answer == FidSmi::CPU_REFUSED) {
+        problem = _("the CPU refused, its FID registers fault. Nothing changed");
+    } else if (answer == FidSmi::ADDRESS_BAD) {
+        problem = _("special cycle address not usable, nothing changed");
+    } else {
+        problem = _("unexpected answer ") + SmiAnswerText(answer);
+    }
+    ShowFidResult(problem);
+    return false;
+}
+
 void TweaksPanel::RefreshFid() {
     unsigned long eax, edx;
 
@@ -712,6 +814,11 @@ void TweaksPanel::RefreshFid() {
     }
     if (fidActive == FID_METHOD_DRIVER) {
         RefreshFidDriver();
+        return;
+    }
+
+    if (isK7 && !fidControlFlag) {
+        RefreshFidLocked();
         return;
     }
 
@@ -803,7 +910,7 @@ bool TweaksPanel::ApplyIdleTimeout() {
 }
 
 void TweaksPanel::OnApplyFidClick(wxCommandEvent& event) {
-    if (!fidControlFlag) {
+    if (!isK7) {
         return;
     }
 
@@ -812,6 +919,9 @@ void TweaksPanel::OnApplyFidClick(wxCommandEvent& event) {
         return;
     }
 
+    if (!fidControlFlag && !ApplyFidLocked(targetFids[selection])) {
+        return;
+    }
     if (fidActive == FID_METHOD_SMI) {
         ApplyFidSmi(targetFids[selection]);
         return;
