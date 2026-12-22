@@ -3,6 +3,7 @@
 #include "ols/OlsApiInitExt.h"
 #include "Constants.h"
 #include "ClockEstimate.h"
+#include "FidControl.h"
 #include "PciClock.h"
 #include "../utils/CPUDetection.h"
 #include "../utils/Utils.h"
@@ -10,6 +11,7 @@
 Cpu::Cpu() {
     cpuInfo = cpu_info_t();
     fixedFid = false;
+    fidControl = FidControl::Supported();
 
     // init() detects the nForce2 PLL device and builds the FSB/PLL table used by
     // GetNextPll/GetPrevPll (PLL slider and Auto Validation Bot).
@@ -62,7 +64,7 @@ void Cpu::RefreshClockEstimate() {
     cpuInfo.fsbFromPll = pll.nforce2_fsb_read(0, &cpuInfo.pllActive, &confirmed);
 
     // Update current FID and VID
-    if (Rdmsr(MSR_K7_FID_VID_STATUS, &eax, &edx)) {
+    if (fidControl && Rdmsr(MSR_K7_FID_VID_STATUS, &eax, &edx)) {
         cpuInfo.currVid = Utils::GetBits(edx, 0, 5);
         cpuInfo.currFid = Utils::GetBits(eax, 0, 5);
     }
@@ -171,7 +173,7 @@ bool Cpu::InitSystemInfo() {
     }
 
     // Read CPU FID and VID values
-    if(Rdmsr(MSR_K7_FID_VID_STATUS, &eax, &edx)) {
+    if(fidControl && Rdmsr(MSR_K7_FID_VID_STATUS, &eax, &edx)) {
         cpuInfo.currVid = Utils::GetBits(edx, 0, 5);
         cpuInfo.startVid = Utils::GetBits(edx, 8, 5);
         cpuInfo.maxVid = Utils::GetBits(edx, 16, 5);

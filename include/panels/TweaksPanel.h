@@ -61,8 +61,7 @@ private:
     TReadonlyTextBox* textFidVidStatus;
 
     // On-the-fly multiplier (FID) change through FID_VID_CTL (mobile K7 with FID control)
-    bool fidControlSupported;        // group enabled (any K7 CPU)
-    bool fidControlFlag;             // CPUID 0x80000007 EDX[1], informational only
+    bool fidControlFlag;             // FidControl::Supported, no FID access of any kind without it
     std::vector<int> targetFids;     // FID code for each choiceTargetFid item
     TReadonlyTextBox* textFidCurrent;
     TReadonlyTextBox* textFidStart;
@@ -119,7 +118,6 @@ private:
 
     static bool ReadMsr(unsigned int msr, unsigned long& eax, unsigned long& edx);
     static bool GetBit(unsigned long eax, unsigned long edx, int bit);
-    static bool HasFidControl();
     static bool AppendFidLog(const wxString& line);
 };
 

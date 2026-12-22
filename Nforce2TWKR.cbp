@@ -75,6 +75,7 @@
 		<Unit filename="include/Constants.h" />
 		<Unit filename="include/Cpu.h" />
 		<Unit filename="include/FidChg.h" />
+		<Unit filename="include/FidControl.h" />
 		<Unit filename="include/FidMethod.h" />
 		<Unit filename="include/FidSmi.h" />
 		<Unit filename="include/Registers.h" />

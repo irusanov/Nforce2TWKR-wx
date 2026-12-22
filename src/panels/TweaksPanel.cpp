@@ -1,6 +1,7 @@
 #include "TweaksPanel.h"
 #include "Constants.h"
 #include "ols/OlsApiInitExt.h"
+#include "FidControl.h"
 #include "FidSmi.h"
 #include "SmiPort.h"
 #include "../../utils/Utils.h"
@@ -91,7 +92,6 @@ TweaksPanel::TweaksPanel(wxWindow* parent, Cpu* cpu)
       choiceVcore(NULL),
       textCpuVid(NULL),
       textFidVidStatus(NULL),
-      fidControlSupported(false),
       fidControlFlag(false),
       textFidCurrent(NULL),
       textFidStart(NULL),
@@ -114,9 +114,7 @@ TweaksPanel::TweaksPanel(wxWindow* parent, Cpu* cpu)
 
     const cpu_info_t& cpuInfo = cpuReference->GetCpuInfo();
     isK7 = cpuInfo.isAmd && cpuInfo.family == 6;
-    // Enabled on every K7 for testing, the CPUID FID flag is only shown and logged
-    fidControlFlag = isK7 && HasFidControl();
-    fidControlSupported = isK7;
+    fidControlFlag = FidControl::Supported();
 
     // OnPageChanged refreshes this panel when the CPU tab is first selected.
     AddControls();
@@ -203,7 +201,7 @@ void TweaksPanel::RefreshVoltage() {
     // FID/VID status from the CPU (read only)
     unsigned long eax, edx;
 
-    if (isK7 && ReadMsr(MSR_K7_FID_VID_STATUS, eax, edx)) {
+    if (fidControlFlag && ReadMsr(MSR_K7_FID_VID_STATUS, eax, edx)) {
         int cfid = eax & 0x1f;
         int cvid = edx & 0x1f;
         textFidVidStatus->SetValue(wxString::Format("x%.1f / %.3f V", fid_codes[cfid] / 10.0, Atxp1::VidToMillivolts(cvid) / 1000.0));
@@ -276,21 +274,6 @@ void TweaksPanel::OnVcoreChange(wxCommandEvent& event) {
 // ---------------------------------------------------------------------------
 // Multiplier (FID) change
 // ---------------------------------------------------------------------------
-
-// CPUID 0x80000007 EDX[1] FID: the CPU supports FID changes through FID_VID_CTL
-bool TweaksPanel::HasFidControl() {
-    unsigned long eax = 0, ebx = 0, ecx = 0, edx = 0;
-
-    if (!Cpuid(0x80000000, &eax, &ebx, &ecx, &edx) || eax < 0x80000007) {
-        return false;
-    }
-
-    if (!Cpuid(0x80000007, &eax, &ebx, &ecx, &edx)) {
-        return false;
-    }
-
-    return (edx & 0x2) != 0;
-}
 
 // Appends one line to fidchange.log next to the exe. The file is flushed to
 // disk and closed before returning, so the line survives a hard lock.
@@ -368,15 +351,14 @@ void TweaksPanel::AddFidControls(wxSizer* mainSizer) {
     if (!isK7) {
         noteText = _("Not a K7 CPU, multiplier change is disabled.");
     } else {
-        noteText = fidControlFlag ? _("FID control: yes (CPUID 80000007h EDX[1])")
-                                  : _("FID control: no (desktop: write may fault)");
+        noteText = _("FID control: yes (CPUID 80000007h EDX[1])");
         noteText += _("\nExperimental. Every attempt is logged to " FID_LOG_FILE_NAME " next to the exe.");
     }
     normalFidNote = noteText;
     fidNote = new wxStaticText(this, wxID_ANY, noteText);
     groupSizer->Add(fidNote, 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
 
-    if (!fidControlSupported) {
+    if (!fidControlFlag) {
         choiceTargetFid->Enable(false);
         spinSgtc->Enable(false);
         checkClkCtl->Enable(false);
@@ -689,6 +671,15 @@ void TweaksPanel::SelectFidMethod() {
     fidUnavailable.clear();
     fidDriver.Close();
 
+    // A locked CPU faults on the FID MSRs. In the SMI handler that hangs the system.
+    if (!fidControlFlag) {
+        fidUnavailable = _("Multiplier change unavailable:\nthe CPU has no FID control (locked desktop CPU).");
+        AppendFidLog(wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") +
+                     wxString::Format(" CPUID=%08X without FID control: no SMI sent, no driver loaded, multiplier change disabled",
+                                      cpuReference->GetCpuInfo().cpuid));
+        return;
+    }
+
     if (fidMethod == FID_METHOD_DIRECT) {
         fidActive = FID_METHOD_DIRECT;
         return;
@@ -734,9 +725,8 @@ void TweaksPanel::RefreshFid() {
     targetFids.clear();
     choiceTargetFid->Clear();
 
-    bool readable = isK7 && ReadMsr(MSR_K7_FID_VID_STATUS, eax, edx);
+    bool readable = fidControlFlag && ReadMsr(MSR_K7_FID_VID_STATUS, eax, edx);
     EnableFidOptions(readable && direct, readable && direct, readable && direct);
-    if (!fidControlFlag) checkIdleTimeout->Enable(false);
     if (!readable) {
         if (isK7) cpuReference->RefreshClockEstimate();
         const cpu_info_t& cpu = cpuReference->GetCpuInfo();
@@ -746,7 +736,7 @@ void TweaksPanel::RefreshFid() {
         textFidCurrent->SetToolTip(cpu.usedHwcr ? _("Desktop CPU multiplier from HWCR.") :
             _("Estimated using chipset FID and clock readings. CPU FID register unavailable."));
         if (isK7) {
-            wxString why = fidControlFlag ? _("CPUID advertises FID control.") : _("CPUID reports no FID control.");
+            wxString why = _("CPUID advertises FID control.");
             // The chipset exposes only four FID bits. Show the code as
             // reported, without substituting it for the CPU's five-bit FID.
             if (cpu.fid < 16)
@@ -813,7 +803,7 @@ bool TweaksPanel::ApplyIdleTimeout() {
 }
 
 void TweaksPanel::OnApplyFidClick(wxCommandEvent& event) {
-    if (!fidControlSupported) {
+    if (!fidControlFlag) {
         return;
     }
 
@@ -859,11 +849,6 @@ void TweaksPanel::OnApplyFidClick(wxCommandEvent& event) {
                                  "to test whether the change itself locks the system.\n\n"), fid_codes[cfid] / 10.0);
     } else {
         msg = wxString::Format(_("Change the multiplier from x%.1f to x%.1f?\n\n"), fid_codes[cfid] / 10.0, fid_codes[targetFid] / 10.0);
-    }
-    if (!fidControlFlag) {
-        wxMessageBox(_("The CPU does not report FID control. Northbridge FID change was not enabled."),
-                     _("Multiplier"), wxOK | wxICON_WARNING, this);
-        return;
     }
     if (checkIdleTimeout->GetValue())
         msg += _("Set the NVIDIA idle timeout to 80 ns first. This does not prevent I/O corruption.\n");

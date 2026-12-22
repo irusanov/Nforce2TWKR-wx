@@ -79,6 +79,21 @@ static BOOL WINAPI writePortEx(WORD port, BYTE value) {
 _ReadIoPortByteEx ReadIoPortByteEx = readPortEx;
 _WriteIoPortByteEx WriteIoPortByteEx = writePortEx;
 #include "FidSmi.h"
+
+// CPUID mock
+static DWORD cpuVendor = 0x68747541, cpuSignature = 0x6A0, cpuMaxExtended = 0x80000008, cpuPower = 7;
+static bool cpuidFailure;
+static DWORD WINAPI readCpuid(DWORD index, PDWORD eax, PDWORD ebx, PDWORD ecx, PDWORD edx) {
+    *eax = *ebx = *ecx = *edx = 0;
+    if (cpuidFailure) return FALSE;
+    if (index == 0) { *eax = 1; *ebx = cpuVendor; *edx = 0x69746E65; *ecx = 0x444D4163; }
+    else if (index == 1) *eax = cpuSignature;
+    else if (index == 0x80000000) *eax = cpuMaxExtended;
+    else if (index == 0x80000007) *edx = cpuPower;
+    return TRUE;
+}
+_Cpuid Cpuid = readCpuid;
+#include "FidControl.h"
 #include "SmiPort.h"
 #include "FidChg.h"
 #include "../utils/FidChgDriver.h"
@@ -142,6 +157,24 @@ int main(int argc, char** argv) {
         22, 23, 24, 25, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
         6, 38, 8, 40, 26, 27, 28, 42, 30, 44, 32, 33, 34, 36, 46, 48 };
     for (int i = 0; i < 32; ++i) CHECK(fid_codes[i] == doubled[i] * 5);
+    CHECK(FidControl::Supported());
+    cpuPower = 5;                   // locked: temperature sensor and VID only
+    CHECK(!FidControl::Supported());
+    cpuPower = 7;
+    cpuMaxExtended = 0x80000006;    // the leaf does not exist, its data must not count
+    CHECK(!FidControl::Supported());
+    cpuMaxExtended = 0x80000008;
+    cpuSignature = 0xF4A;
+    CHECK(!FidControl::Supported());
+    cpuSignature = 0x6A0;
+    cpuVendor = 0x756E6547;
+    CHECK(!FidControl::Supported());
+    cpuVendor = 0x68747541;
+    cpuidFailure = true;
+    CHECK(!FidControl::Supported());
+    cpuidFailure = false;
+    CHECK(FidControl::Supported() && !smiCommands);
+    puts("PASS FID control check for locked, old, other and unreadable CPUs");
     int answer = 0;
     CHECK(!FidSmi::Detect(smiPort, answer) && answer == 0x41);
     smiPresent = portFailure = true;

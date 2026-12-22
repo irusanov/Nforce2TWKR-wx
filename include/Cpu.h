@@ -23,6 +23,7 @@ protected:
 
 private:
     bool fixedFid;
+    bool fidControl;        // the CPU has the FID/VID MSRs
     bool InitSystemInfo();
     string GetCpuName();
     static unsigned int GetFID();
