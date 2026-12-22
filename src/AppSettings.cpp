@@ -15,6 +15,7 @@ void AppSettings::Load() {
 
     Settings.Read("Options/WindowTop", &WindowTop, 0);
     Settings.Read("Options/WindowLeft", &WindowLeft, 0);
+    Settings.Read("Options/MultiplierMethod", &MultiplierMethod, FID_METHOD_AUTO);
 
     Settings.Read("Bot/CpuzPath", &CpuzPath, "");
     Settings.Read("Bot/Sleep", &Sleep, 6);
@@ -24,6 +25,10 @@ void AppSettings::Load() {
     // Sanitize values (older versions could save garbage)
     if (Sleep < 1 || Sleep > 3600) {
         Sleep = 6;
+    }
+
+    if (MultiplierMethod < 0 || MultiplierMethod >= FID_METHOD_COUNT) {
+        MultiplierMethod = FID_METHOD_AUTO;
     }
 
     if (Step < 0 || Step > 100) {
@@ -40,6 +45,7 @@ void AppSettings::Save() {
 
     Settings.Write("Options/WindowTop", SaveWindowPosition ? WindowTop : 0);
     Settings.Write("Options/WindowLeft", SaveWindowPosition ? WindowLeft : 0);
+    Settings.Write("Options/MultiplierMethod", MultiplierMethod);
 
     Settings.Write("Bot/CpuzPath", CpuzPath);
     Settings.Write("Bot/Sleep", Sleep);

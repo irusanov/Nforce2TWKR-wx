@@ -80,6 +80,9 @@ _ReadIoPortByteEx ReadIoPortByteEx = readPortEx;
 _WriteIoPortByteEx WriteIoPortByteEx = writePortEx;
 #include "FidSmi.h"
 #include "SmiPort.h"
+#include "FidChg.h"
+#include "../utils/FidChgDriver.h"
+#include <cstddef>
 
 static std::vector<BYTE> MakeFadt(DWORD port) {
     std::vector<BYTE> t(116);
@@ -195,6 +198,33 @@ int main(int argc, char** argv) {
     CHECK(!SmiPort::FromProbe());
     hostId = 0;
     puts("PASS SMI port from ACPI table and read-only probe");
+    CHECK(FidChg::IOCTL_STATUS == 0x80016000 && FidChg::IOCTL_SET_FID == 0x8001A004);
+    CHECK(sizeof(FidChg::Status) == 19 * 4 && sizeof(FidChg::SetRequest) == 3 * 4 && sizeof(FidChg::SetReply) == 11 * 4);
+    CHECK(offsetof(FidChg::Status, armMode) == 4 && offsetof(FidChg::Status, cpuidSignature) == 36);
+    CHECK(offsetof(FidChg::Status, cpuidPower) == 40 && offsetof(FidChg::Status, fidVidLow) == 44);
+    CHECK(offsetof(FidChg::Status, northbridgeId) == 60 && offsetof(FidChg::Status, lag) == 72);
+    CHECK(offsetof(FidChg::SetRequest, fid) == 4 && offsetof(FidChg::SetRequest, sgtc) == 8);
+    CHECK(offsetof(FidChg::SetReply, fidVidLow) == 16 && offsetof(FidChg::SetReply, lag) == 32);
+    FidChg::Status drv = {};
+    CHECK(FidChg::Problem(drv));
+    drv.interfaceVersion = 5;
+    drv.armMode = 2;
+    drv.cpuidSignature = 0x6A0;
+    drv.cpuidPower = 7;
+    drv.northbridgeId = 0x01E010DE;
+    drv.fidVidLow = 0x001F0800;
+    CHECK(!FidChg::Problem(drv));
+    CHECK(FidChg::CurrentFid(drv.fidVidLow) == 0 && FidChg::StartFid(drv.fidVidLow) == 8 && FidChg::MaxFid(drv.fidVidLow) == 0x1F);
+    FidChg::Status wrong = drv; wrong.interfaceVersion = 4; CHECK(FidChg::Problem(wrong));
+    wrong = drv; wrong.armMode = 0; CHECK(FidChg::Problem(wrong));
+    wrong = drv; wrong.cpuidPower = 5; CHECK(FidChg::Problem(wrong));
+    wrong = drv; wrong.northbridgeId = 0x12341022; CHECK(FidChg::Problem(wrong));
+    CHECK(!strcmp(FidChg::ErrorText(0), "ok") && !strcmp(FidChg::ErrorText(7), "FID above the CPU maximum"));
+    CHECK(!strcmp(FidChg::ErrorText(10), "no free page directory entry") && !strcmp(FidChg::ErrorText(11), "unknown error"));
+    CHECK(FidChg::Sgtc(200, 200) == 40000 && FidChg::Sgtc(1, 100) == 0x1000 && FidChg::Sgtc(2000, 600) == 0xFFFFF);
+    FidChgDriver driver;
+    CHECK(!driver.Open("C:\\no-such-folder\\fidchg.sys") && !driver.IsOpen() && driver.Error() == "fidchg.sys not found");
+    puts("PASS fidchg.sys layout, codes, checks and missing file");
     Nforce2Pll clock;
     CHECK(clock.init());
     bool active = true;

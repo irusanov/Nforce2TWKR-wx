@@ -160,6 +160,7 @@ Nforce2TWKRFrame::Nforce2TWKRFrame(wxWindow* parent, wxWindowID id): cpu(NULL), 
     dramPanel = new DramPanel(mainTabs);
     chipsetPanel = new ChipsetPanel(mainTabs, cpu);
     tweaksPanel = new TweaksPanel(mainTabs, cpu);
+    tweaksPanel->SetFidMethod(settings.MultiplierMethod);
     infoPanel = new InfoPanel(mainTabs, cpu);
 
     mainTabs->AddPage(dramPanel, _T("DRAM"), true);
@@ -339,6 +340,7 @@ void Nforce2TWKRFrame::OnQuit(wxCommandEvent& event) {
 void Nforce2TWKRFrame::OnOpenSettings(wxCommandEvent& event) {
     SettingsWindow settingsDialog(this, _("Options"), settings);
     settingsDialog.ShowModal();
+    tweaksPanel->SetFidMethod(settings.MultiplierMethod);
 }
 
 void Nforce2TWKRFrame::OnAbout(wxCommandEvent& WXUNUSED(event)) {

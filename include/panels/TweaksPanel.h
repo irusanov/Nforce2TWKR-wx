@@ -9,6 +9,8 @@
 #include "Cpu.h"
 #include "components/TReadonlyTextBox.h"
 #include "../../utils/Atxp1.h"
+#include "../../utils/FidChgDriver.h"
+#include "FidMethod.h"
 
 #define TWEAKS_PANEL_ROW_SPACING 2
 
@@ -32,6 +34,9 @@ public:
 
     // Write changed values. Returns false if a write failed.
     bool Apply();
+
+    // FidMethod from the settings. The method is looked for when the tab is shown.
+    void SetFidMethod(int method);
 
 private:
     struct tweak_control_t {
@@ -70,14 +75,24 @@ private:
     wxStaticText* fidNote;
     wxString normalFidNote;
 
-    // FID change through the BIOS SMI handler, used instead of FID_VID_CTL when present
+    // Method selected in the settings and the one in use, FID_METHOD_AUTO if none is usable
+    int fidMethod;
+    int fidActive;
+    bool fidMethodReady;
+    wxString fidUnavailable;         // why no method is usable
+    wxString fidStatus;              // result of the last request
     wxStaticBoxSizer* fidGroup;
+
+    // fidchg.sys, loaded only while it is the method in use
+    FidChgDriver fidDriver;
+
+    // BIOS SMI handler
     bool fidSmiChecked;
     bool fidSmiPresent;
     WORD fidSmiPort;                 // SMI command port, 0 if not found
     int fidSmiMax;
     int fidSmiStart;                 // answer of the startup FID query
-    wxString fidSmiStatus;           // result of the last request
+    wxString fidSmiSource;
 
     void AddControls();
     void AddVoltageControls(wxSizer* mainSizer);
@@ -86,10 +101,16 @@ private:
     void AddFidControls(wxSizer* mainSizer);
     void RefreshFid();
     bool ApplyIdleTimeout();
+    void SelectFidMethod();
+    void EnableFidOptions(bool target, bool sgtc, bool direct);
+    void ShowFidResult(const wxString& problem);
+    bool OpenFidDriver(wxString& problem);
+    void RefreshFidDriver();
+    void ApplyFidDriver(int targetFid);
     void DetectFidSmi();
     void RefreshFidSmi();
     void ApplyFidSmi(int targetFid);
-    void FillTargetFids(int currentFid, int maxFid);
+    void FillTargetFids(int currentFid, int maxFid, bool allowedOnly = false);
     void OnApplyFidClick(wxCommandEvent& event);
     void UpdateHighlight(tweak_control_t& tweak);
     void SetChangedFont(wxWindow* window, bool changed);

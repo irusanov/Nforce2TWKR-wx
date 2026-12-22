@@ -15,6 +15,7 @@ private:
 
     wxCheckBox* checkBoxMinimizeToTray;
     wxCheckBox* checkBoxSaveWindowPosition;
+    wxChoice* choiceMultiplierMethod;
     wxButton* buttonResetSettings;
     wxButton* buttonClose;
     wxButton* buttonApplySettings;
@@ -24,6 +25,7 @@ private:
     void OnClose(wxCommandEvent& event);
     void OnMinimizeToTrayClick(wxCommandEvent& event);
     void OnSaveWindowPositionClick(wxCommandEvent& event);
+    void OnMultiplierMethodChange(wxCommandEvent& event);
 
     wxDECLARE_EVENT_TABLE();
 };

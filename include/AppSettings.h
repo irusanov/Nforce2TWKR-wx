@@ -5,6 +5,7 @@
 #include <wx/fileconf.h>
 #include <wx/filename.h>
 #include <wx/stdpaths.h>
+#include "FidMethod.h"
 
 class AppSettings {
 private:
@@ -19,6 +20,7 @@ public:
     bool SaveWindowPosition;
     int WindowTop;
     int WindowLeft;
+    int MultiplierMethod;       // FidMethod
 
     // Auto-validation Bot options
     wxString CpuzPath;

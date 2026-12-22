@@ -6,6 +6,7 @@ wxBEGIN_EVENT_TABLE(SettingsWindow, wxDialog)
     EVT_BUTTON(wxID_CLOSE, SettingsWindow::OnClose)
     EVT_CHECKBOX(wxID_ANY, SettingsWindow::OnMinimizeToTrayClick)
     EVT_CHECKBOX(wxID_ANY, SettingsWindow::OnSaveWindowPositionClick)
+    EVT_CHOICE(wxID_ANY, SettingsWindow::OnMultiplierMethodChange)
 wxEND_EVENT_TABLE()
 
 SettingsWindow::SettingsWindow(wxWindow* parent, const wxString& title, AppSettings& appSettings)
@@ -25,6 +26,21 @@ SettingsWindow::SettingsWindow(wxWindow* parent, const wxString& title, AppSetti
 
     mainSizer->Add(checkBoxMinimizeToTray, 0, wxALL, 10);
     mainSizer->Add(checkBoxSaveWindowPosition, 0, wxALL & ~wxTOP, 10);
+
+    // Same order as FidMethod
+    wxBoxSizer* methodSizer = new wxBoxSizer(wxHORIZONTAL);
+    choiceMultiplierMethod = new wxChoice(this, wxID_ANY);
+    choiceMultiplierMethod->Append("Auto");
+    choiceMultiplierMethod->Append("BIOS SMI (modded BIOS)");
+    choiceMultiplierMethod->Append("fidchg.sys driver");
+    choiceMultiplierMethod->Append("Direct MSR (unsafe on nForce2)");
+    choiceMultiplierMethod->SetToolTip("Auto uses the BIOS SMI handler if the BIOS has it, otherwise fidchg.sys.\n"
+                                       "fidchg.sys works with any BIOS. It needs a mobile K7 and 32-bit Windows XP.\n"
+                                       "Get it from github.com/StaAVK/nf2-fidchg (Releases) and copy it next to the exe.\n"
+                                       "Direct MSR can lock up the system.");
+    methodSizer->Add(new wxStaticText(this, wxID_ANY, "Multiplier change method"), 0, wxALIGN_CENTER_VERTICAL);
+    methodSizer->Add(choiceMultiplierMethod, 1, wxLEFT, 10);
+    mainSizer->Add(methodSizer, 0, wxEXPAND | (wxALL & ~wxTOP), 10);
 
     // Buttons
     wxBoxSizer* buttonSizer = new wxBoxSizer(wxHORIZONTAL);
@@ -47,12 +63,14 @@ SettingsWindow::SettingsWindow(wxWindow* parent, const wxString& title, AppSetti
 void SettingsWindow::LoadOptions() {
     checkBoxMinimizeToTray->SetValue(settings->MinimizeToTray);
     checkBoxSaveWindowPosition->SetValue(settings->SaveWindowPosition);
+    choiceMultiplierMethod->SetSelection(settings->MultiplierMethod);
     buttonApplySettings->Enable(false);
 }
 
 void SettingsWindow::OnApplySettings(wxCommandEvent& event) {
     settings->MinimizeToTray = checkBoxMinimizeToTray->GetValue();
     settings->SaveWindowPosition = checkBoxSaveWindowPosition->GetValue();
+    settings->MultiplierMethod = choiceMultiplierMethod->GetSelection();
     settings->Save();
     LoadOptions();
 }
@@ -75,5 +93,9 @@ void SettingsWindow::OnMinimizeToTrayClick(wxCommandEvent& event) {
 }
 
 void SettingsWindow::OnSaveWindowPositionClick(wxCommandEvent& event) {
+    buttonApplySettings->Enable(true);
+}
+
+void SettingsWindow::OnMultiplierMethodChange(wxCommandEvent& event) {
     buttonApplySettings->Enable(true);
 }

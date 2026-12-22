@@ -74,6 +74,8 @@
 		<Unit filename="include/AppSettings.h" />
 		<Unit filename="include/Constants.h" />
 		<Unit filename="include/Cpu.h" />
+		<Unit filename="include/FidChg.h" />
+		<Unit filename="include/FidMethod.h" />
 		<Unit filename="include/FidSmi.h" />
 		<Unit filename="include/Registers.h" />
 		<Unit filename="include/SmiPort.h" />
@@ -120,6 +122,8 @@
 		<Unit filename="utils/Atxp1.cpp" />
 		<Unit filename="utils/Atxp1.h" />
 		<Unit filename="utils/CPUDetection.h" />
+		<Unit filename="utils/FidChgDriver.cpp" />
+		<Unit filename="utils/FidChgDriver.h" />
 		<Unit filename="utils/Nforce2Pll.cpp" />
 		<Unit filename="utils/Nforce2Pll.h" />
 		<Unit filename="utils/ProfilesManager.cpp" />
