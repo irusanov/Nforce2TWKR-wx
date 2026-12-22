@@ -9,6 +9,7 @@
 #include "ClockEstimate.h"
 #include "PciClock.h"
 #include "Constants.h"
+#include "FidMethod.h"
 
 #define CHECK(x) do { if (!(x)) { printf("Failed at line %d\n", __LINE__); return 1; } } while (0)
 static int mode;
@@ -166,6 +167,7 @@ int main(int argc, char** argv) {
         22, 23, 24, 25, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
         6, 38, 8, 40, 26, 27, 28, 42, 30, 44, 32, 33, 34, 36, 46, 48 };
     for (int i = 0; i < 32; ++i) CHECK(fid_codes[i] == doubled[i] * 5);
+    CHECK(FID_METHOD_COUNT == 3);   // a saved 3 (direct MSR write) is out of range, Auto
     CHECK(FidControl::Supported());
     cpuPower = 5;                   // locked: temperature sensor and VID only
     CHECK(!FidControl::Supported());

@@ -60,7 +60,7 @@ private:
     TReadonlyTextBox* textCpuVid;
     TReadonlyTextBox* textFidVidStatus;
 
-    // On-the-fly multiplier (FID) change through FID_VID_CTL (mobile K7 with FID control)
+    // On-the-fly multiplier (FID) change (mobile K7 with FID control)
     bool fidControlFlag;             // FidControl::Supported, without it only a confirmed attempt
     std::vector<int> targetFids;     // FID code for each choiceTargetFid item
     TReadonlyTextBox* textFidCurrent;
@@ -68,11 +68,9 @@ private:
     TReadonlyTextBox* textFidMax;
     wxChoice* choiceTargetFid;
     wxSpinCtrl* spinSgtc;
-    wxCheckBox* checkClkCtl;
     wxCheckBox* checkIdleTimeout;
     wxButton* buttonApplyFid;
     wxStaticText* fidNote;
-    wxString normalFidNote;
 
     // Method selected in the settings and the one in use, FID_METHOD_AUTO if none is usable
     int fidMethod;
@@ -101,7 +99,7 @@ private:
     void RefreshFid();
     bool ApplyIdleTimeout();
     void SelectFidMethod();
-    void EnableFidOptions(bool target, bool sgtc, bool direct);
+    void EnableFidOptions(bool target, bool sgtc);
     void ShowFidResult(const wxString& problem);
     void StopAfterLag();
     bool OpenFidDriver(wxString& problem);
@@ -109,7 +107,7 @@ private:
     void ApplyFidDriver(int targetFid);
     int LockedFid();
     void RefreshFidLocked();
-    bool ApplyFidLocked(int targetFid);
+    void ApplyFidLocked(int targetFid);
     void DetectFidSmi();
     void RefreshFidSmi();
     void ApplyFidSmi(int targetFid);

@@ -33,11 +33,9 @@ SettingsWindow::SettingsWindow(wxWindow* parent, const wxString& title, AppSetti
     choiceMultiplierMethod->Append("Auto");
     choiceMultiplierMethod->Append("BIOS SMI (modded BIOS)");
     choiceMultiplierMethod->Append("fidchg.sys driver");
-    choiceMultiplierMethod->Append("Direct MSR (unsafe on nForce2)");
     choiceMultiplierMethod->SetToolTip("Auto uses the BIOS SMI handler if the BIOS has it, otherwise fidchg.sys.\n"
                                        "fidchg.sys works with any BIOS. It needs a mobile K7 and 32-bit Windows XP.\n"
-                                       "Get it from github.com/StaAVK/nf2-fidchg (Releases) and copy it next to the exe.\n"
-                                       "Direct MSR can lock up the system.");
+                                       "Get it from github.com/StaAVK/nf2-fidchg (Releases) and copy it next to the exe.");
     methodSizer->Add(new wxStaticText(this, wxID_ANY, "Multiplier change method"), 0, wxALIGN_CENTER_VERTICAL);
     methodSizer->Add(choiceMultiplierMethod, 1, wxLEFT, 10);
     mainSizer->Add(methodSizer, 0, wxEXPAND | (wxALL & ~wxTOP), 10);
