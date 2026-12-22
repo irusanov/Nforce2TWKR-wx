@@ -462,15 +462,6 @@ void TweaksPanel::ApplyFidSmi(int targetFid) {
     int before = FidSmi::Call(fidSmiPort, FidSmi::QUERY_CURRENT);
     bool same = before == targetFid;
 
-    wxString msg = same
-        ? wxString::Format(_("Target %s is the current multiplier.\nThis still runs a full FID change cycle at the same ratio.\n\n"),
-                           FidText(targetFid))
-        : wxString::Format(_("Change the multiplier from %s to %s via BIOS SMI?\n\n"), FidText(before), FidText(targetFid));
-    msg += _("This is experimental. Save your work first, the system may hard-lock.\n\nContinue?");
-    if (wxMessageBox(msg, _("Confirmation"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES) {
-        return;
-    }
-
     // Log first: closed and flushed before the SMI is triggered
     AppendFidLog(wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") +
                  wxString::Format(" BIOS SMI request: current=%s (%s) target FID=%02Xh (%s)%s",
@@ -602,13 +593,6 @@ void TweaksPanel::ApplyFidDriver(int targetFid) {
     const cpu_info_t& cpuInfo = cpuReference->GetCpuInfo();
     int fsbMhz = cpuInfo.fsb > 0 ? (int)(cpuInfo.fsb + 0.5) : 100;
     DWORD sgtc = FidChg::Sgtc(spinSgtc->GetValue(), fsbMhz);
-
-    wxString msg = wxString::Format(_("Change the multiplier from %s to %s via fidchg.sys?\n\n"),
-                                    FidText(before), FidText(targetFid));
-    msg += _("This is experimental. Save your work first, the system may hard-lock.\n\nContinue?");
-    if (wxMessageBox(msg, _("Confirmation"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES) {
-        return;
-    }
 
     // Log first: closed and flushed before the change
     AppendFidLog(wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") +
