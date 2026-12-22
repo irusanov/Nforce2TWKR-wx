@@ -74,6 +74,7 @@ private:
     wxStaticBoxSizer* fidGroup;
     bool fidSmiChecked;
     bool fidSmiPresent;
+    WORD fidSmiPort;                 // SMI command port, 0 if not found
     int fidSmiMax;
     int fidSmiStart;                 // answer of the startup FID query
     wxString fidSmiStatus;           // result of the last request

@@ -2,6 +2,7 @@
 #include "Constants.h"
 #include "ols/OlsApiInitExt.h"
 #include "FidSmi.h"
+#include "SmiPort.h"
 #include "../../utils/Utils.h"
 #include <algorithm>
 #include "wx/filename.h"
@@ -104,6 +105,7 @@ TweaksPanel::TweaksPanel(wxWindow* parent, Cpu* cpu)
       fidGroup(NULL),
       fidSmiChecked(false),
       fidSmiPresent(false),
+      fidSmiPort(0),
       fidSmiMax(-1),
       fidSmiStart(-1) {
 
@@ -415,22 +417,40 @@ void TweaksPanel::DetectFidSmi() {
         return;
     }
     fidSmiChecked = true;
-    fidSmiPresent = FidSmi::Detect(fidSmiMax);
 
-    wxString line = wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") + " BIOS SMI detect: ";
+    SmiPort::Source source;
+    fidSmiPort = SmiPort::Find(source);
+
+    // MCP LPC bridge PM base. Only documented for the first nForce, so it is logged but not used.
+    DWORD lpc = FindPciDeviceById(0x10DE, 0x0060, 0), pmBase = 0;
+    bool pmBaseOk = lpc != 0xFFFFFFFF && ReadPciConfigDwordEx(lpc, 0x10, &pmBase);
+
+    // Logged before the first write to the port
+    wxString line = wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") + " BIOS SMI ";
+    AppendFidLog(line + (fidSmiPort ? wxString::Format("port: %04Xh (%s)", fidSmiPort,
+                                                       source == SmiPort::Acpi ? "ACPI FADT" : "blind probe")
+                                    : wxString("port: not found")) +
+                 ", LPC 10h=" + (pmBaseOk ? wxString::Format("%08lX", pmBase) : wxString("N/A")));
+    if (!fidSmiPort) {
+        return;
+    }
+
+    fidSmiPresent = FidSmi::Detect(fidSmiPort, fidSmiMax);
+    line += "detect: ";
     if (!fidSmiPresent) {
         AppendFidLog(line + "absent, answer=" + SmiAnswerText(fidSmiMax));
         return;
     }
 
-    fidSmiStart = FidSmi::Call(FidSmi::QUERY_START);
-    int current = FidSmi::Call(FidSmi::QUERY_CURRENT);
+    fidSmiStart = FidSmi::Call(fidSmiPort, FidSmi::QUERY_START);
+    int current = FidSmi::Call(fidSmiPort, FidSmi::QUERY_CURRENT);
     AppendFidLog(line + wxString::Format("present, max=%s (%s) start=%s (%s) current=%s (%s)",
                                          SmiAnswerText(fidSmiMax), FidText(fidSmiMax),
                                          SmiAnswerText(fidSmiStart), FidText(fidSmiStart),
                                          SmiAnswerText(current), FidText(current)));
 
-    fidGroup->GetStaticBox()->SetLabel(_("Multiplier (FID) via BIOS SMI"));
+    fidGroup->GetStaticBox()->SetLabel(wxString::Format(_("Multiplier (FID) via BIOS SMI (%04Xh, %s)"),
+                                                      fidSmiPort, SmiPort::SourceName(source)));
     textFidCurrent->SetToolTip(_("Current FID reported by the BIOS SMI handler"));
     textFidStart->SetToolTip(_("Startup FID reported by the BIOS SMI handler"));
     textFidMax->SetToolTip(_("Maximum FID reported by the BIOS SMI handler"));
@@ -444,7 +464,7 @@ void TweaksPanel::DetectFidSmi() {
 }
 
 void TweaksPanel::RefreshFidSmi() {
-    int current = FidSmi::Call(FidSmi::QUERY_CURRENT);
+    int current = FidSmi::Call(fidSmiPort, FidSmi::QUERY_CURRENT);
 
     textFidCurrent->SetValue(FidText(current));
     textFidStart->SetValue(FidText(fidSmiStart));
@@ -459,7 +479,7 @@ void TweaksPanel::RefreshFidSmi() {
 }
 
 void TweaksPanel::ApplyFidSmi(int targetFid) {
-    int before = FidSmi::Call(FidSmi::QUERY_CURRENT);
+    int before = FidSmi::Call(fidSmiPort, FidSmi::QUERY_CURRENT);
     bool same = before == targetFid;
 
     wxString msg = same
@@ -477,9 +497,9 @@ void TweaksPanel::ApplyFidSmi(int targetFid) {
                                   SmiAnswerText(before), FidText(before), targetFid, FidText(targetFid),
                                   same ? " forced" : ""));
 
-    int answer = FidSmi::Switch(targetFid, same);
+    int answer = FidSmi::Switch(fidSmiPort, targetFid, same);
     // Without an SMI the data port would still hold the request, so ask again
-    int now = FidSmi::Call(FidSmi::QUERY_CURRENT);
+    int now = FidSmi::Call(fidSmiPort, FidSmi::QUERY_CURRENT);
 
     wxString problem;
     if (answer == FidSmi::LAG_FAILED) {

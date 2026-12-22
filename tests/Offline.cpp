@@ -4,6 +4,8 @@
 #include "../utils/Nforce2Pll.h"
 #include "../utils/Atxp1.h"
 #include <cstdio>
+#include <cstring>
+#include <string>
 #include "ClockEstimate.h"
 #include "PciClock.h"
 #include "Constants.h"
@@ -14,6 +16,7 @@ static BYTE enabled;
 static DWORD pll, pciReg;
 static int clockWrites;
 static bool readFailure;
+static DWORD hostId;
 static DWORD WINAPI findDevice(WORD, WORD id, BYTE) {
     if (id == 0x01e0) return 0;
     if (id == 0x01ef) return mode == 1 ? 5 : 0xffffffff;
@@ -25,6 +28,7 @@ static BOOL WINAPI readDword(DWORD device, DWORD offset, PDWORD value) {
         *value = pciReg;
         return !readFailure;
     }
+    if (hostId && offset == 0) { *value = hostId; return TRUE; }
     *value = offset == 0x48 ? 166666666 : pll;
     return TRUE;
 }
@@ -44,16 +48,20 @@ _WriteIoPortByte WriteIoPortByte = writePort;
 // BIOS SMI handler mock: 14x maximum (16h), 11x startup (00h)
 static bool smiPresent, smiLag, portFailure;
 static BYTE smiData, smiCurrent;
-static int smiChanges;
+static int smiChanges, smiCommands;
+static WORD smiPort = 0x442E;
+static bool unstable;
 static BOOL WINAPI readPortEx(WORD port, PBYTE value) {
-    if (portFailure || port != 0x442F) return FALSE;
-    *value = smiData;
+    if (portFailure) return FALSE;
+    *value = port == smiPort + 1 ? smiData : port == smiPort ? 0xA1 : 0xFF;
+    if (unstable && port == smiPort) *value = ++smiCommands;
     return TRUE;
 }
 static BOOL WINAPI writePortEx(WORD port, BYTE value) {
     if (portFailure) return FALSE;
-    if (port == 0x442F) { smiData = value; return TRUE; }
-    if (port != 0x442E || value != 0xB0) return FALSE;
+    if (port == smiPort + 1) { smiData = value; return TRUE; }
+    if (port != smiPort || value != 0xB0) return FALSE;
+    ++smiCommands;
     if (!smiPresent) return TRUE;
     if (smiData == 0x40) smiData = smiCurrent;
     else if (smiData == 0x41) smiData = 0x16;
@@ -71,6 +79,19 @@ static BOOL WINAPI writePortEx(WORD port, BYTE value) {
 _ReadIoPortByteEx ReadIoPortByteEx = readPortEx;
 _WriteIoPortByteEx WriteIoPortByteEx = writePortEx;
 #include "FidSmi.h"
+#include "SmiPort.h"
+
+static std::vector<BYTE> MakeFadt(DWORD port) {
+    std::vector<BYTE> t(116);
+    memcpy(&t[0], "FACP", 4);
+    t[4] = 116;
+    for (int i = 0; i < 4; ++i) t[48 + i] = BYTE(port >> (8 * i));
+    BYTE sum = 0;
+    for (size_t i = 0; i < t.size(); ++i) sum += t[i];
+    t[9] = BYTE(-sum);
+    return t;
+}
+static WORD PortOf(const std::vector<BYTE>& t) { return SmiPort::FromFadt(&t[0], t.size()); }
 static int writes, blocks, failures;
 static DWORD history[1024];
 static BOOL WINAPI writeByte(DWORD, DWORD reg, BYTE value) {
@@ -119,19 +140,61 @@ int main(int argc, char** argv) {
         6, 38, 8, 40, 26, 27, 28, 42, 30, 44, 32, 33, 34, 36, 46, 48 };
     for (int i = 0; i < 32; ++i) CHECK(fid_codes[i] == doubled[i] * 5);
     int answer = 0;
-    CHECK(!FidSmi::Detect(answer) && answer == 0x41);
+    CHECK(!FidSmi::Detect(smiPort, answer) && answer == 0x41);
     smiPresent = portFailure = true;
-    CHECK(!FidSmi::Detect(answer) && answer == -1);
+    CHECK(!FidSmi::Detect(smiPort, answer) && answer == -1);
     portFailure = false;
-    CHECK(FidSmi::Detect(answer) && answer == 0x16);
-    CHECK(FidSmi::Call(FidSmi::QUERY_START) == 0 && FidSmi::Call(FidSmi::QUERY_CURRENT) == 0 && !smiChanges);
-    CHECK(FidSmi::Switch(0x04, false) == 0x04 && smiChanges == 1);
-    CHECK(FidSmi::Switch(0x04, false) == 0x04 && smiChanges == 1);
-    CHECK(FidSmi::Switch(0x04, true) == 0x04 && smiChanges == 2);
-    CHECK(FidSmi::Switch(0x18, false) == 0x16 && FidSmi::Call(FidSmi::QUERY_CURRENT) == 0x16);
+    CHECK(FidSmi::Detect(smiPort, answer) && answer == 0x16);
+    CHECK(FidSmi::Call(smiPort, FidSmi::QUERY_START) == 0 && FidSmi::Call(smiPort, FidSmi::QUERY_CURRENT) == 0 && !smiChanges);
+    CHECK(FidSmi::Switch(smiPort, 0x04, false) == 0x04 && smiChanges == 1);
+    CHECK(FidSmi::Switch(smiPort, 0x04, false) == 0x04 && smiChanges == 1);
+    CHECK(FidSmi::Switch(smiPort, 0x04, true) == 0x04 && smiChanges == 2);
+    CHECK(FidSmi::Switch(smiPort, 0x18, false) == 0x16 && FidSmi::Call(smiPort, FidSmi::QUERY_CURRENT) == 0x16);
     smiLag = true;
-    CHECK(FidSmi::Switch(0, false) == FidSmi::LAG_FAILED && FidSmi::Call(FidSmi::QUERY_CURRENT) == 0);
+    CHECK(FidSmi::Switch(smiPort, 0, false) == FidSmi::LAG_FAILED && FidSmi::Call(smiPort, FidSmi::QUERY_CURRENT) == 0);
+    smiPort = 0x142E;
+    CHECK(FidSmi::Detect(smiPort, answer) && answer == 0x16);
     puts("PASS BIOS SMI multiplier detect, switch, force, clamp and lag failure");
+    CHECK(PortOf(MakeFadt(0x442E)) == 0x442E && PortOf(MakeFadt(0x142E)) == 0x142E);
+    CHECK(!PortOf(MakeFadt(0)) && !PortOf(MakeFadt(0xFFFF)) && !PortOf(MakeFadt(0x1442E)));
+    std::vector<BYTE> fadt = MakeFadt(0x442E);
+    CHECK(!SmiPort::FromFadt(&fadt[0], 100) && !SmiPort::FromFadt(&fadt[0], 20));
+    fadt[60] ^= 1;
+    CHECK(!PortOf(fadt));
+    fadt = MakeFadt(0x442E);
+    fadt[0] = 'X';
+    fadt[9] += 'F' - 'X';
+    CHECK(!PortOf(fadt));
+    // A FADT stored like Windows stores it, below a test key of the current user
+    const char* root = "Software\\Nforce2TWKR-offline-test";
+    std::string leaf = std::string(root) + "\\OEM\\TABLE\\00000001";
+    HKEY key;
+    CHECK(RegCreateKeyExA(HKEY_CURRENT_USER, leaf.c_str(), 0, NULL, 0, KEY_WRITE, NULL, &key, NULL) == ERROR_SUCCESS);
+    fadt = MakeFadt(0x142E);
+    LONG stored = RegSetValueExA(key, "00000000", 0, REG_BINARY, &fadt[0], fadt.size());
+    RegCloseKey(key);
+    WORD found = SmiPort::FromRegistryKey(HKEY_CURRENT_USER, root, 3);
+    while (leaf.size() >= strlen(root)) {
+        RegDeleteKeyA(HKEY_CURRENT_USER, leaf.c_str());
+        leaf.erase(leaf.rfind('\\'));
+    }
+    CHECK(stored == ERROR_SUCCESS && found == 0x142E);
+    printf("SMI port of this PC from ACPI: %04Xh\n", SmiPort::FromAcpi());
+    hostId = 0x01E010DE;
+    smiCommands = 0;
+    CHECK(SmiPort::FromProbe() == 0x142E);
+    smiPort = 0x442E;
+    CHECK(SmiPort::FromProbe() == 0x442E && !smiCommands);
+    unstable = true;
+    CHECK(!SmiPort::FromProbe());
+    unstable = false;
+    smiPort = 0x500;
+    CHECK(!SmiPort::FromProbe());
+    smiPort = 0x442E;
+    hostId = 0x12341022;
+    CHECK(!SmiPort::FromProbe());
+    hostId = 0;
+    puts("PASS SMI port from ACPI table and read-only probe");
     Nforce2Pll clock;
     CHECK(clock.init());
     bool active = true;
