@@ -70,6 +70,11 @@ TweaksPanel::TweaksPanel(wxWindow* parent, Cpu* cpu)
       cpuReference(cpu),
       isK7(false),
       voltageChecked(false),
+      lockedPort(0),
+      debugPort(0),
+      debugSaved(-1),
+      debugLogged(false),
+      debugNote(NULL),
       savedVcoreSelection(wxNOT_FOUND),
       textVoltageStatus(NULL),
       choiceVcore(NULL),
@@ -96,11 +101,18 @@ TweaksPanel::TweaksPanel(wxWindow* parent, Cpu* cpu)
 
     const cpu_info_t& cpuInfo = cpuReference->GetCpuInfo();
     isK7 = cpuInfo.isAmd && cpuInfo.family == 6;
-    fidControlFlag = FidControl::Supported();
+    fidControlFlag = FidUsable();
 
     // OnPageChanged refreshes this panel when the CPU tab is first selected.
     AddControls();
     choiceVcore->Disable();
+}
+
+// CPUID alone is not enough: after a microcode update it reports FID control, but the
+// registers fault again if MobilDebug bit 4 is cleared
+bool TweaksPanel::FidUsable() {
+    unsigned long eax, edx;
+    return FidControl::Supported() && ReadMsr(MSR_K7_FID_VID_STATUS, eax, edx);
 }
 
 bool TweaksPanel::ReadMsr(unsigned int msr, unsigned long& eax, unsigned long& edx) {
@@ -380,8 +392,8 @@ void TweaksPanel::DetectFidSmi() {
     }
     fidSmiChecked = true;
 
-    SmiPort::Source source;
-    fidSmiPort = SmiPort::Find(source);
+    SmiPort::Source source = SmiPort::NotFound;
+    fidSmiPort = SmiPort::IsAmiBios() ? 0 : SmiPort::Find(source);
 
     // MCP LPC bridge PM base. Only documented for the first nForce, so it is logged but not used.
     DWORD lpc = FindPciDeviceById(0x10DE, 0x0060, 0), pmBase = 0;
@@ -426,7 +438,8 @@ void TweaksPanel::RefreshFidSmi() {
     textFidCurrent->SetToolTip(_("Current FID reported by the BIOS SMI handler"));
     textFidStart->SetToolTip(_("Startup FID reported by the BIOS SMI handler"));
     textFidMax->SetToolTip(_("Maximum FID reported by the BIOS SMI handler"));
-    choiceTargetFid->SetToolTip(_("Target multiplier. The CPU limits requests above its maximum."));
+    choiceTargetFid->SetToolTip(_("Target multiplier. Current BIOS handlers can also go above the CPU maximum, older ones stop there.\n"
+                                  "Nothing stops a multiplier that is too high for the CPU."));
 
     fidNote->SetLabel(_("The BIOS SMI handler changes the multiplier.\n") +
                       (fidStatus.empty() ? wxString(_("Every request is logged to " FID_LOG_FILE_NAME " next to the exe."))
@@ -510,13 +523,16 @@ bool TweaksPanel::OpenFidDriver(wxString& problem) {
     } else {
         AppendFidLog(wxString::Format("    interface=%lu arm mode=%lu CR4=%08lX CPUID=%08lX power=%08lX "
                                       "FID_VID_STATUS=%08lX:%08lX C0010104=%08lX C0010103=%08lX "
-                                      "NB=%08lX E0=%08lX E4=%08lX lag=%lu",
+                                      "NB=%08lX E0=%08lX E4=%08lX lag=%lu FID access=%lu max FID=%02lXh microcode: %s",
                                       status.interfaceVersion, status.armMode, status.cr4, status.cpuidSignature,
                                       status.cpuidPower, status.fidVidHigh, status.fidVidLow, status.upperAddress,
                                       status.specialCycleBase, status.northbridgeId, status.northbridgeE0,
-                                      status.northbridgeE4, status.lag));
+                                      status.northbridgeE4, status.lag, status.fidAccess, status.maxFid,
+                                      FidChg::MicrocodeText(status.microcode)));
         const char* reason = FidChg::Problem(status);
         if (!reason) {
+            // With the microcode update of the driver a locked CPU reports FID control from now on
+            fidControlFlag = FidUsable();
             return true;
         }
         problem = reason;
@@ -540,12 +556,13 @@ void TweaksPanel::RefreshFidDriver() {
     textFidCurrent->SetToolTip(_("FID_VID_STATUS CFID [4:0], read by fidchg.sys"));
     textFidStart->SetToolTip(_("FID_VID_STATUS SFID [12:8], read by fidchg.sys"));
     textFidMax->SetToolTip(_("FID_VID_STATUS MFID [20:16], read by fidchg.sys"));
-    choiceTargetFid->SetToolTip(_("Target multiplier. fidchg.sys refuses the marked ones: below 5x (< min) and above the CPU maximum (> max).\n"
+    choiceTargetFid->SetToolTip(_("Target multiplier. fidchg.sys refuses the marked ones: below 5x (< min) and above its limit (> max).\n"
+                                  "The limit is the CPU maximum, or 24x on a locked CPU and with \"Remove maximum multiplier limit\" set.\n"
                                   "The BIOS SMI method accepts multipliers below 5x."));
     fidGroup->GetStaticBox()->SetLabel(_("Multiplier (FID) via fidchg.sys"));
 
     if (ok) {
-        FillTargetFids(current, max, FidChg::MIN_RATIO);
+        FillTargetFids(current, FidSmi::IsFid(status.maxFid) ? (int)status.maxFid : max, FidChg::MIN_RATIO);
     } else {
         targetFids.clear();
         choiceTargetFid->Clear();
@@ -557,6 +574,16 @@ void TweaksPanel::RefreshFidDriver() {
 
     wxString note = !ok ? wxString(fidDriver.Error())
                     : wxString::Format(status.lag ? _("I/O lag %lu: press the reset button.") : _("I/O lag: %lu"), status.lag);
+    if (ok && status.lag == 0 && status.fidAccess == FidChg::FID_DEBUG) {
+        note += _(", locked CPU opened by fidchg.sys");
+        if (status.microcode != FidChg::UCODE_LOADED) {
+            textFidCurrent->SetToolTip(wxString::Format(_("Read by fidchg.sys. CPU-Z keeps showing the startup multiplier.\nMicrocode update: %s."),
+                                                        FidChg::MicrocodeText(status.microcode)));
+        }
+        // The other tabs calculate the FSB from it
+        cpuReference->SetDriverFid(current);
+        cpuReference->RefreshClockEstimate();
+    }
     fidNote->SetLabel(note + "\n" + (fidStatus.empty()
         ? wxString(_("Every request is logged to " FID_LOG_FILE_NAME " next to the exe.")) : fidStatus));
 }
@@ -620,12 +647,57 @@ void TweaksPanel::SetFidMethod(int method) {
     fidMethodReady = false;
     fidStatus.clear();
     if (IsShownOnScreen()) {
+        SelectFidMethod();
+        RefreshDebugBits();
         RefreshFid();
     }
 }
 
+// Why the BIOS can't attempt a change on a locked CPU, empty if it can
+static wxString AttemptProblem(FidSmi::AttemptSupport support) {
+    return support == FidSmi::HandlerTooOld ? _("The BIOS multiplier patch is too old for a locked CPU.") :
+           support == FidSmi::PortFailed ? _("SMI port access failed.") :
+           support == FidSmi::NoHandler ? _("The CPU is locked and the BIOS has no multiplier patch.") : wxString();
+}
+
+// Looks for a BIOS handler that works on a locked CPU. Such a CPU faults on the FID MSRs, which hangs
+// the first handler versions. CheckAttempt is safe with all of them, the usual queries are not.
+void TweaksPanel::DetectLockedSmi() {
+    SmiPort::Source source = SmiPort::NotFound;
+    bool ami = SmiPort::IsAmiBios();
+    WORD port = ami ? 0 : SmiPort::Find(source);
+
+    // Logged before the first write to the port
+    AppendFidLog(wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") + " locked CPU, BIOS SMI port " +
+                 (ami ? wxString("not used: AMI BIOS") :
+                  wxString::Format("%04Xh (%s)", port, SmiPort::SourceName(source))));
+
+    FidSmi::AttemptSupport support = port ? FidSmi::CheckAttempt(port) : FidSmi::NoHandler;
+    fidControlFlag = FidUsable();
+    if (fidControlFlag) {
+        AppendFidLog("    the CPU reports FID control now");
+        return;
+    }
+    if (support == FidSmi::Supported) {
+        lockedPort = port;
+    }
+    lockedProblem = AttemptProblem(support);
+
+    unsigned long patch = 0, high = 0, eax = 0, edx = 0;
+    bool patchOk = ReadMsr(MSR_K7_PATCH_LEVEL, patch, high);
+    bool statusOk = ReadMsr(MSR_K7_FID_VID_STATUS, eax, edx);
+    AppendFidLog(wxString::Format("    CPUID FID control=%d microcode=%s FID_VID_STATUS=%s", FidControl::Supported() ? 1 : 0,
+                                  patchOk ? wxString::Format("%08lX", patch) : wxString("N/A"),
+                                  statusOk ? wxString::Format("%08lX:%08lX", edx, eax) : wxString("not readable")));
+    AppendFidLog("    " + (lockedPort ? wxString("handler supports locked CPUs") : lockedProblem));
+}
+
 // Finds the method to use for the setting
 void TweaksPanel::SelectFidMethod() {
+    // A locked CPU can get FID control later: from the BIOS, fidchg.sys or MobilDebug bit 4
+    if (fidMethodReady && fidActive == FID_METHOD_AUTO && !fidControlFlag && FidUsable()) {
+        fidMethodReady = false;
+    }
     if (fidMethodReady || !isK7) {
         return;
     }
@@ -633,22 +705,34 @@ void TweaksPanel::SelectFidMethod() {
     fidActive = FID_METHOD_AUTO;
     fidUnavailable.clear();
     fidDriver.Close();
+    fidControlFlag = FidUsable();
+    lockedPort = 0;
+    lockedProblem.clear();
 
-    // A locked CPU faults on the FID MSRs. In the SMI handler that hangs the system.
     if (!fidControlFlag) {
         AppendFidLog(wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") +
-                     wxString::Format(" CPUID=%08X without FID control: no SMI sent, no driver loaded, only confirmed attempts",
+                     wxString::Format(" CPUID=%08X without FID control: BIOS SMI only by confirmed attempts, fidchg.sys 1.1.0 or newer",
                                       cpuReference->GetCpuInfo().cpuid));
-        return;
     }
 
     if (fidMethod != FID_METHOD_DRIVER) {
-        DetectFidSmi();
-        if (fidSmiPresent) {
-            fidActive = FID_METHOD_SMI;
-            return;
+        // A current handler may give the CPU FID control with its first command
+        if (!fidControlFlag) {
+            DetectLockedSmi();
         }
-        fidUnavailable = _("BIOS SMI handler not found.");
+        if (fidControlFlag) {
+            DetectFidSmi();
+            if (fidSmiPresent) {
+                fidActive = FID_METHOD_SMI;
+                return;
+            }
+            fidUnavailable = _("BIOS SMI handler not found.");
+        } else {
+            if (lockedPort) {
+                return;         // RefreshFidLocked and ApplyFidLocked
+            }
+            fidUnavailable = lockedProblem;
+        }
     }
     if (fidMethod != FID_METHOD_SMI) {
         wxString problem;
@@ -669,7 +753,7 @@ int TweaksPanel::LockedFid() {
     return -1;
 }
 
-// Shows the tab without an SMI or a FID MSR access
+// Shows the tab without a FID request. The FID MSRs are only read if MobilDebug bit 4 has opened them.
 void TweaksPanel::RefreshFidLocked() {
     cpuReference->RefreshClockEstimate();
     const cpu_info_t& cpu = cpuReference->GetCpuInfo();
@@ -678,48 +762,56 @@ void TweaksPanel::RefreshFidLocked() {
     textFidStart->SetValue("N/A");
     textFidMax->SetValue("N/A");
 
-    FillTargetFids(LockedFid(), -1);
-    EnableFidOptions(true, false);
-    choiceTargetFid->SetToolTip(_("Target multiplier. The CPU will most likely refuse it."));
+    int current = LockedFid();
+    unsigned long eax, edx;
+    if (debugSaved >= 0 && (debugSaved & 1 << 4) && ReadMsr(MSR_K7_FID_VID_STATUS, eax, edx)) {
+        current = Utils::GetBits(eax, 0, 5);
+        textFidCurrent->SetValue(FidText(current));
+        textFidStart->SetValue(FidText(Utils::GetBits(eax, 8, 5)));
+        textFidMax->SetValue(FidText(Utils::GetBits(eax, 16, 5)));
+        textFidCurrent->SetToolTip(_("FID_VID_STATUS CFID [4:0], opened by MobilDebug bit 4"));
+        textFidStart->SetToolTip(_("FID_VID_STATUS SFID [12:8], opened by MobilDebug bit 4"));
+        textFidMax->SetToolTip(_("FID_VID_STATUS MFID [20:16], opened by MobilDebug bit 4"));
+    }
+
+    FillTargetFids(current, -1);
+    EnableFidOptions(fidUnavailable.empty(), false);
+    choiceTargetFid->SetToolTip(_("Target multiplier. Not every locked CPU takes it."));
     fidGroup->GetStaticBox()->SetLabel(_("Multiplier (FID), locked CPU"));
+    if (!fidUnavailable.empty()) {
+        fidNote->SetLabel(fidUnavailable);
+        return;
+    }
     fidNote->SetLabel(_("CPU reports no multiplier control (locked).\n") +
-                      (fidStatus.empty() ? wxString(_("A change may hang the board.")) : fidStatus));
+                      (fidStatus.empty() ? wxString(_("A change needs the current BIOS multiplier patch, older versions hang the system.")) : fidStatus));
 }
 
-// Attempt on a CPU without FID control.
+// Attempt on a CPU without FID control, through the BIOS SMI handler
 void TweaksPanel::ApplyFidLocked(int targetFid) {
     wxString time = wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S");
     fidStatus = wxString::Format(_("Requested %s, FID %02Xh"), FidText(targetFid), targetFid);
 
-    if (fidMethod == FID_METHOD_DRIVER) {
-        AppendFidLog(time + " attempt on a locked CPU, fidchg.sys");
-        ShowFidResult(wxString::Format(_("%s, fidchg.sys not loaded"), FidChg::ErrorText(8)));
-        return;
-    }
-
     if (wxMessageBox(wxString::Format(_("The CPU reports no multiplier control (locked).\n"
-                                        "Trying to set %s may lock up the system. Save your work first.\n\nTry it anyway?"), FidText(targetFid)),
+                                        "With the current BIOS multiplier patch setting %s can work, it did on one locked CPU so far.\n"
+                                        "With an older patch it hangs the system. Save your work first.\n\nTry it?"), FidText(targetFid)),
                      _("Confirmation"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES) {
         fidStatus.clear();
         return;
     }
 
-    // Only the port the BIOS names, no probing for an attempt
-    WORD port = SmiPort::FromAcpi();
+    WORD port = lockedPort;
     bool same = targetFid == LockedFid();
     AppendFidLog(time + wxString::Format(" attempt on a locked CPU, BIOS SMI port %04Xh: target FID=%02Xh (%s)%s",
                                          port, targetFid, FidText(targetFid), same ? " forced" : ""));
     if (!port) {
-        ShowFidResult(_("SMI port not found in the ACPI table, nothing sent"));
+        ShowFidResult(_("SMI port not found, nothing sent"));
         return;
     }
 
     // Safe with every handler version, the attempt itself is only sent to one that supports it
     FidSmi::AttemptSupport support = FidSmi::CheckAttempt(port);
     if (support != FidSmi::Supported) {
-        ShowFidResult(support == FidSmi::HandlerTooOld ? _("BIOS handler too old for forced attempts, nothing changed") :
-                      support == FidSmi::NoHandler ? _("the BIOS has no SMI handler for this, nothing changed") :
-                      _("port access failed"));
+        ShowFidResult(AttemptProblem(support));
         return;
     }
 
@@ -853,16 +945,12 @@ void TweaksPanel::OnApplyFidClick(wxCommandEvent& event) {
         return;
     }
 
-    if (!fidControlFlag) {
-        ApplyFidLocked(targetFids[selection]);
-        return;
-    }
     if (fidActive == FID_METHOD_SMI) {
         ApplyFidSmi(targetFids[selection]);
-        return;
-    }
-    if (fidActive == FID_METHOD_DRIVER) {
+    } else if (fidActive == FID_METHOD_DRIVER) {
         ApplyFidDriver(targetFids[selection]);
+    } else if (!fidControlFlag && lockedPort) {
+        ApplyFidLocked(targetFids[selection]);
     }
 }
 
@@ -887,6 +975,7 @@ void TweaksPanel::AddControls() {
         tweaksGroupSizer->Add(tweak.checkBox, 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
         tweaks.push_back(tweak);
     }
+    AddDebugControls(tweaksGroupSizer);
 
     wxStaticText* note = new wxStaticText(this, wxID_ANY,
                                           isK7 ? _("Changes are written with Apply and are lost after a reboot.")
@@ -904,6 +993,8 @@ void TweaksPanel::RefreshData() {
     unsigned long eax, edx;
 
     RefreshVoltage();
+    SelectFidMethod();
+    RefreshDebugBits();     // before the multiplier, a locked CPU shows its registers only with bit 4 set
     RefreshFid();
 
     // Tweaks
@@ -958,6 +1049,10 @@ bool TweaksPanel::Apply() {
         }
     }
 
+    if (!ApplyDebugBits()) {
+        result = false;
+    }
+
     RefreshData();
 
     if (!result) {
@@ -965,6 +1060,145 @@ bool TweaksPanel::Apply() {
     }
 
     return result;
+}
+
+// ---------------------------------------------------------------------------
+// MobilDebug (MSR C0011014h), through the BIOS SMI handler
+// ---------------------------------------------------------------------------
+
+struct debug_bit_def_t {
+    int bit;
+    const char* label;
+    const char* tooltip;
+};
+
+static const debug_bit_def_t debugBitDefs[] = {
+    { 3, "Remove maximum multiplier limit",
+      "Lets the CPU go above its own maximum multiplier. The reported maximum stays the same.\n"
+      "The current BIOS patch sets it when Windows starts, and for a multiplier above the maximum." },
+    { 4, "Unlock multiplier registers",
+      "Opens the FID registers C0010041h and C0010042h on a CPU without multiplier control.\n"
+      "Shows the startup and maximum multiplier of a locked CPU. Changing it needs the current BIOS multiplier patch or fidchg.sys 1.1.0.\n"
+      "The current BIOS patch sets it when Windows starts." },
+    { 1, "MobilDebug bit 1 (experimental)", "The function is unknown." },
+    { 2, "MobilDebug bit 2 (experimental)", "The function is unknown." },
+};
+
+void TweaksPanel::AddDebugControls(wxSizer* groupSizer) {
+    for (size_t i = 0; i < COUNT_OF(debugBitDefs); i++) {
+        debug_control_t control;
+        control.bit = debugBitDefs[i].bit;
+        control.checkBox = new wxCheckBox(this, wxID_ANY, debugBitDefs[i].label);
+        control.tooltip = wxString::Format("MSR C0011014 bit %d\n%s", control.bit, debugBitDefs[i].tooltip);
+        control.checkBox->Bind(wxEVT_CHECKBOX, &TweaksPanel::OnDebugCheckBoxClick, this);
+
+        groupSizer->Add(control.checkBox, 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
+        debugControls.push_back(control);
+    }
+
+    // Two lines are kept free for the reason, the window doesn't grow later
+    debugNote = new wxStaticText(this, wxID_ANY, "\n", wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE);
+    groupSizer->Add(debugNote, 0, wxEXPAND | wxALL, TWEAKS_PANEL_ROW_SPACING + 1);
+}
+
+void TweaksPanel::RefreshDebugBits() {
+    unsigned long eax, edx;
+    debugSaved = -1;
+    debugProblem.clear();
+    if (!isK7) {
+        debugProblem = _("Not a K7 CPU.");
+    } else if (fidControlFlag) {
+        debugPort = fidSmiPresent ? fidSmiPort : 0;
+        if (!debugPort) {
+            debugProblem = fidMethod == FID_METHOD_DRIVER ? _("Not available with the fidchg.sys method.")
+                                                          : _("BIOS SMI handler not found.");
+        }
+    } else {
+        debugPort = lockedPort;
+        if (!debugPort) {
+            debugProblem = fidMethod == FID_METHOD_DRIVER ? _("Not available with the fidchg.sys method.") : lockedProblem;
+        }
+    }
+
+    if (debugPort) {
+        if (!debugLogged) {
+            // Logged before the first request
+            AppendFidLog(wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") +
+                         wxString::Format(" MobilDebug: read, BIOS SMI port %04Xh", debugPort));
+        }
+        int answer = FidSmi::Call(debugPort, FidSmi::DEBUG_READ);
+        debugSaved = FidSmi::DebugBits(answer);
+        if (debugSaved < 0) {
+            debugProblem = answer < 0 ? _("SMI port access failed.") :
+                           answer == FidSmi::CPU_REFUSED ? _("The CPU refuses access to the MobilDebug register.") :
+                           _("Needs a BIOS with the current multiplier patch of nForce2 BIOS Studio.");
+        }
+        if (!debugLogged) {
+            debugLogged = true;
+            AppendFidLog("    answer=" + SmiAnswerText(answer) + (debugSaved < 0 ? ", " + debugProblem : wxString()));
+        }
+    }
+    // The Info and Chipset tabs then show the current multiplier instead of the startup one
+    bool opened = debugSaved >= 0 && (debugSaved & 1 << 4);
+    cpuReference->SetFidOpened(fidControlFlag || opened);
+
+    // A CPU that reports FID control only through a microcode update needs bit 4. Without it
+    // every program that trusts CPUID, the SMI handler included, faults on the registers.
+    bool keepOpened = opened && fidControlFlag && ReadMsr(MSR_K7_PATCH_LEVEL, eax, edx) && eax != 0;
+
+    for (size_t i = 0; i < debugControls.size(); i++) {
+        debug_control_t& control = debugControls[i];
+        control.checkBox->SetValue(debugSaved >= 0 && (debugSaved >> control.bit & 1));
+        control.checkBox->Enable(debugSaved >= 0 && !(keepOpened && control.bit == 4));
+        control.checkBox->SetToolTip(control.tooltip);
+        UpdateDebugHighlight(control);
+    }
+
+    // Windows shows no tooltip for a disabled checkbox
+    debugNote->SetLabel(!debugProblem.empty() ? _("MobilDebug bits not available:\n") + debugProblem :
+                        keepOpened ? wxString(_("The registers stay unlocked until a reset,\nthe loaded microcode update needs them."))
+                                   : wxString());
+}
+
+bool TweaksPanel::ApplyDebugBits() {
+    if (debugSaved < 0) {
+        return true;
+    }
+
+    int mask = 0, bits = 0;
+    for (size_t i = 0; i < debugControls.size(); i++) {
+        int bit = 1 << debugControls[i].bit;
+        int value = debugControls[i].checkBox->GetValue() ? bit : 0;
+        if (value != (debugSaved & bit)) {
+            mask |= bit;
+            bits |= value;
+        }
+    }
+    if (!mask) {
+        return true;
+    }
+
+    // Log first: closed and flushed before the write
+    AppendFidLog(wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") +
+                 wxString::Format(" MobilDebug: %02Xh, set bits %02Xh to %02Xh", debugSaved, mask, bits));
+    int after = FidSmi::WriteDebug(debugPort, mask, bits);
+    bool ok = after >= 0 && (after & mask) == bits;
+    AppendFidLog((after < 0 ? wxString("    no valid answer") : wxString::Format("    now %02Xh", after)) +
+                 (ok ? "" : ", failed"));
+    return ok;
+}
+
+void TweaksPanel::UpdateDebugHighlight(debug_control_t& control) {
+    SetChangedFont(control.checkBox, debugSaved >= 0 && control.checkBox->GetValue() != ((debugSaved >> control.bit & 1) != 0));
+}
+
+void TweaksPanel::OnDebugCheckBoxClick(wxCommandEvent& event) {
+    for (size_t i = 0; i < debugControls.size(); i++) {
+        if (debugControls[i].checkBox == event.GetEventObject()) {
+            UpdateDebugHighlight(debugControls[i]);
+            break;
+        }
+    }
 }
 
 void TweaksPanel::UpdateHighlight(tweak_control_t& tweak) {

@@ -40,6 +40,7 @@
 #define MSR_K7_PERFCTR3               0xc0010007
 #define MSR_K7_CLK_CTL                0xc001001b
 #define MSR_K7_MANID                  0xc001001e
+#define MSR_K7_PATCH_LEVEL            0x0000008b    // 0 = no microcode update loaded
 #define MSR_K7_HWCR                   0xc0010015
 #define MSR_K7_HWCR_SMMLOCK_BIT       0
 #define MSR_K7_HWCR_SMMLOCK           BIT_ULL(MSR_K7_HWCR_SMMLOCK_BIT)

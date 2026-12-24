@@ -6,6 +6,7 @@
 // boards use 4400h, Gigabyte uses 1400h.
 // Include ols/OlsApiInitExt.h (or define the port functions) before this header.
 
+#include <string>
 #include <vector>
 
 namespace SmiPort {
@@ -103,6 +104,25 @@ inline WORD Find(Source& source) {
         source = port ? Probe : NotFound;
     }
     return port;
+}
+
+// The handler only fits Award BIOSes. On an Award BIOS without it the command does nothing, but an
+// AMI BIOS may use the command for something else, so nothing is sent there. Windows keeps the BIOS
+// name in the registry, an unknown or missing name is not a reason to refuse (modified BIOSes).
+inline bool IsAmiName(const std::string& name) {
+    return name.find("American Megatrends") != std::string::npos ||
+           name.find("AMIBIOS") != std::string::npos || name.find("A M I") != std::string::npos;
+}
+
+inline bool IsAmiBios() {
+    HKEY key;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System", 0, KEY_READ, &key) != ERROR_SUCCESS) return false;
+
+    char text[1024];
+    DWORD size = sizeof(text), type = 0;
+    bool ok = RegQueryValueExA(key, "SystemBiosVersion", NULL, &type, (BYTE*)text, &size) == ERROR_SUCCESS;
+    RegCloseKey(key);
+    return ok && size <= sizeof(text) && IsAmiName(std::string(text, size));
 }
 
 } // namespace SmiPort

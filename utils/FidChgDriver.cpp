@@ -106,12 +106,19 @@ void FidChgDriver::Close() {
 }
 
 bool FidChgDriver::ReadStatus(FidChg::Status& status) {
+    // Larger than needed: a driver that knows more fields than fit returns only the oldest ones
+    union {
+        FidChg::Status status;
+        BYTE space[256];
+    } reply;
     DWORD size = 0;
-    memset(&status, 0, sizeof(status));
-    if (!DeviceIoControl(device, FidChg::IOCTL_STATUS, NULL, 0, &status, sizeof(status), &size, NULL)) {
+    memset(&reply, 0, sizeof(reply));
+    bool ok = DeviceIoControl(device, FidChg::IOCTL_STATUS, NULL, 0, &reply, sizeof(reply), &size, NULL) != 0;
+    status = reply.status;
+    if (!ok) {
         return Fail("Reading the fidchg.sys status", GetLastError());
     }
-    if (size != sizeof(status)) {
+    if (!FidChg::CompleteStatus(status, size)) {
         error = "fidchg.sys returned a status of another size";
         return false;
     }

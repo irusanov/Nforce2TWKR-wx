@@ -14,6 +14,8 @@ public:
     void RefreshPciFrequency();
     void RefreshCpuSpeed();
     void RefreshClockEstimate();
+    void SetFidOpened(bool opened);
+    void SetDriverFid(int fid);
 
 protected:
     cpu_info_t cpuInfo;
@@ -24,6 +26,8 @@ protected:
 private:
     bool fixedFid;
     bool fidControl;        // the CPU has the FID/VID MSRs
+    bool fidOpened;         // a locked CPU, but MobilDebug bit 4 has opened its FID/VID MSRs
+    int driverFid;          // FID reported by fidchg.sys on a locked CPU, -1 if unknown
     bool InitSystemInfo();
     string GetCpuName();
     static unsigned int GetFID();

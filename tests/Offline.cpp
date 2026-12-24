@@ -50,7 +50,8 @@ _WriteIoPortByte WriteIoPortByte = writePort;
 static bool smiPresent, smiLag, portFailure;
 static BYTE smiData, smiCurrent;
 static int smiChanges, smiCommands;
-static bool lockedCpu, oldHandler, hung;
+static bool lockedCpu, oldHandler, hung, noDebugBits;
+static BYTE smiDebug;                   // MobilDebug
 static WORD smiPort = 0x442E;
 static bool unstable;
 static BOOL WINAPI readPortEx(WORD port, PBYTE value) {
@@ -67,6 +68,14 @@ static BOOL WINAPI writePortEx(WORD port, BYTE value) {
     if (!smiPresent) return TRUE;
     const BYTE request = smiData & 0x7F;
     if (oldHandler && request >= 0x20 && !(smiData >= 0x40 && smiData <= 0x42)) { smiData = 0xFF; return TRUE; }
+    if (smiData == 0x43 || (smiData & 0xC0) == 0xC0) {
+        if (smiData & 0x80) {
+            if (smiData & 0x21) { smiData = 0xFF; return TRUE; }
+            if (!noDebugBits) smiDebug = smiData & 0x1E;
+        }
+        smiData = noDebugBits ? 0xFB : 0x60 | smiDebug;
+        return TRUE;
+    }
     if (lockedCpu) {
         if (oldHandler) hung = true;    // faults on the FID MSRs
         else smiData = (smiData & 0x60) == 0x20 ? 0xFB : 0xFC;
@@ -220,6 +229,24 @@ int main(int argc, char** argv) {
     smiPresent = true;
     CHECK(FidSmi::Attempt(smiPort, 5, false) == 5 && smiCurrent == 5);
     puts("PASS attempts on a locked CPU with new, old and no handler");
+    CHECK(FidSmi::ReadDebug(smiPort) == 0);
+    CHECK(FidSmi::WriteDebug(smiPort, 0x08, 0x08) == 0x08 && smiDebug == 0x08);
+    CHECK(FidSmi::WriteDebug(smiPort, 0x12, 0x02) == 0x0A && FidSmi::ReadDebug(smiPort) == 0x0A);
+    CHECK(FidSmi::WriteDebug(smiPort, 0x08, 0) == 0x02);
+    CHECK(FidSmi::WriteDebug(smiPort, 0xFF, 0xFF) == 0x1E);     // never a reserved bit
+    noDebugBits = true;
+    CHECK(FidSmi::ReadDebug(smiPort) == -1 && FidSmi::WriteDebug(smiPort, 0x08, 0) == -1 && smiDebug == 0x1E);
+    noDebugBits = false;
+    oldHandler = lockedCpu = true;
+    hung = false;
+    CHECK(FidSmi::ReadDebug(smiPort) == -1 && FidSmi::WriteDebug(smiPort, 0x08, 0) == -1 && !hung);
+    oldHandler = lockedCpu = smiPresent = false;
+    CHECK(FidSmi::ReadDebug(smiPort) == -1);                    // the port still holds the request
+    portFailure = true;
+    CHECK(FidSmi::ReadDebug(smiPort) == -1);
+    portFailure = false;
+    smiPresent = true;
+    puts("PASS MobilDebug bits with new, old and no handler");
     smiPort = 0x142E;
     CHECK(FidSmi::Detect(smiPort, answer) && answer == 0x16);
     puts("PASS BIOS SMI multiplier detect, switch, force, clamp and lag failure");
@@ -262,12 +289,15 @@ int main(int argc, char** argv) {
     hostId = 0x12341022;
     CHECK(!SmiPort::FromProbe());
     hostId = 0;
+    CHECK(SmiPort::IsAmiName("A M I  - 6000626") && SmiPort::IsAmiName("AMIBIOS 08.00.09") && !SmiPort::IsAmiName("Nvidia - 42302e31"));
+    CHECK(!SmiPort::IsAmiName("Phoenix - AwardBIOS v6.00PG") && !SmiPort::IsAmiName("") && !SmiPort::IsAmiName("BOSSKILLER(TM) Corp."));
     puts("PASS SMI port from ACPI table and read-only probe");
     CHECK(FidChg::IOCTL_STATUS == 0x80016000 && FidChg::IOCTL_SET_FID == 0x8001A004);
-    CHECK(sizeof(FidChg::Status) == 19 * 4 && sizeof(FidChg::SetRequest) == 3 * 4 && sizeof(FidChg::SetReply) == 11 * 4);
+    CHECK(sizeof(FidChg::Status) == 22 * 4 && FidChg::STATUS_SIZE_V1 == 19 * 4 && sizeof(FidChg::SetRequest) == 3 * 4 && sizeof(FidChg::SetReply) == 11 * 4);
     CHECK(offsetof(FidChg::Status, armMode) == 4 && offsetof(FidChg::Status, cpuidSignature) == 36);
     CHECK(offsetof(FidChg::Status, cpuidPower) == 40 && offsetof(FidChg::Status, fidVidLow) == 44);
     CHECK(offsetof(FidChg::Status, northbridgeId) == 60 && offsetof(FidChg::Status, lag) == 72);
+    CHECK(offsetof(FidChg::Status, fidAccess) == 76 && offsetof(FidChg::Status, maxFid) == 80 && offsetof(FidChg::Status, microcode) == 84);
     CHECK(offsetof(FidChg::SetRequest, fid) == 4 && offsetof(FidChg::SetRequest, sgtc) == 8);
     CHECK(offsetof(FidChg::SetReply, fidVidLow) == 16 && offsetof(FidChg::SetReply, lag) == 32);
     FidChg::Status drv = {};
@@ -278,15 +308,28 @@ int main(int argc, char** argv) {
     drv.cpuidPower = 7;
     drv.northbridgeId = 0x01E010DE;
     drv.fidVidLow = 0x001F0800;
+    CHECK(!FidChg::CompleteStatus(drv, 72));
+    CHECK(FidChg::CompleteStatus(drv, 76) && drv.fidAccess == FidChg::FID_NATIVE && drv.maxFid == 0x1F && drv.microcode == FidChg::UCODE_OLD_DRIVER);
     CHECK(!FidChg::Problem(drv));
+    FidChg::Status locked = drv;            // driver 1.0.0 on a locked CPU
+    locked.cpuidPower = 1;
+    CHECK(FidChg::CompleteStatus(locked, 76) && strstr(FidChg::Problem(locked), "1.1.0"));
+    locked.fidAccess = FidChg::FID_DEBUG;   // 1.1.0, opened
+    locked.maxFid = 0x1F;
+    locked.microcode = FidChg::UCODE_LOADED;
+    CHECK(FidChg::CompleteStatus(locked, 88) && locked.fidAccess == FidChg::FID_DEBUG && !FidChg::Problem(locked));
+    locked.fidAccess = FidChg::FID_NONE;    // 1.1.0, not opened
+    locked.microcode = FidChg::UCODE_NONE;
+    CHECK(strstr(FidChg::Problem(locked), "can't open"));
     CHECK(FidChg::CurrentFid(drv.fidVidLow) == 0 && FidChg::StartFid(drv.fidVidLow) == 8 && FidChg::MaxFid(drv.fidVidLow) == 0x1F);
     FidChg::Status wrong = drv; wrong.interfaceVersion = 4; CHECK(FidChg::Problem(wrong));
     wrong = drv; wrong.armMode = 0; CHECK(FidChg::Problem(wrong));
-    wrong = drv; wrong.cpuidPower = 5; CHECK(FidChg::Problem(wrong));
+    wrong = drv; wrong.cpuidSignature = 0x7A0; CHECK(FidChg::Problem(wrong));
     wrong = drv; wrong.northbridgeId = 0x12341022; CHECK(FidChg::Problem(wrong));
     CHECK(!strcmp(FidChg::ErrorText(0), "done") && strstr(FidChg::ErrorText(FidChg::ERROR_BELOW_MIN), "below 5x") &&
           strstr(FidChg::ErrorText(FidChg::ERROR_ABOVE_MAX), "above the CPU maximum"));
-    CHECK(!strcmp(FidChg::ErrorText(10), "no room to map the arm page") && !strcmp(FidChg::ErrorText(11), "unrecognised driver answer"));
+    CHECK(!strcmp(FidChg::ErrorText(10), "no room to map the arm page") && strstr(FidChg::ErrorText(11), "locked") &&
+          !strcmp(FidChg::ErrorText(12), "unrecognised driver answer"));
     CHECK(FidChg::Sgtc(200, 200) == 40000 && FidChg::Sgtc(1, 100) == 0x1000 && FidChg::Sgtc(2000, 600) == 0xFFFFF);
     CHECK(FidChg::ERROR_BELOW_MIN == 6 && FidChg::ERROR_ABOVE_MAX == 7);
     for (int i = 0; i < 32; ++i) CHECK((fid_codes[i] < FidChg::MIN_RATIO) == (i == 0x10 || i == 0x12));

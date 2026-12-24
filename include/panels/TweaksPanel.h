@@ -46,11 +46,26 @@ private:
         bool supported;
     };
 
+    // A bit of MobilDebug (MSR C0011014h), written by the BIOS SMI handler
+    struct debug_control_t {
+        int bit;
+        wxCheckBox* checkBox;
+        wxString tooltip;
+    };
+
     Cpu* cpuReference;
     bool isK7;
     bool voltageChecked;
     void DetectVoltageController();
     std::vector<tweak_control_t> tweaks;
+    std::vector<debug_control_t> debugControls;
+    WORD lockedPort;                 // SMI command port of a handler that works on a locked CPU, 0 if none
+    wxString lockedProblem;          // why there is none
+    WORD debugPort;                  // SMI command port for MobilDebug, 0 if not usable
+    int debugSaved;                  // bits last read, -1 if not available
+    wxString debugProblem;           // why they are not available
+    bool debugLogged;
+    wxStaticText* debugNote;
 
     // CPU voltage through the ATXP1 voltage controller (same method as 8rdavcore)
     Atxp1 atxp1;
@@ -61,7 +76,7 @@ private:
     TReadonlyTextBox* textFidVidStatus;
 
     // On-the-fly multiplier (FID) change (mobile K7 with FID control)
-    bool fidControlFlag;             // FidControl::Supported, without it only a confirmed attempt
+    bool fidControlFlag;             // CPUID reports FID control and its registers can be read
     std::vector<int> targetFids;     // FID code for each choiceTargetFid item
     TReadonlyTextBox* textFidCurrent;
     TReadonlyTextBox* textFidStart;
@@ -109,10 +124,17 @@ private:
     void RefreshFidLocked();
     void ApplyFidLocked(int targetFid);
     void DetectFidSmi();
+    void DetectLockedSmi();
+    static bool FidUsable();
     void RefreshFidSmi();
     void ApplyFidSmi(int targetFid);
     void FillTargetFids(int currentFid, int maxFid, int minRatio = 0);
     void OnApplyFidClick(wxCommandEvent& event);
+    void AddDebugControls(wxSizer* groupSizer);
+    void RefreshDebugBits();
+    bool ApplyDebugBits();
+    void UpdateDebugHighlight(debug_control_t& control);
+    void OnDebugCheckBoxClick(wxCommandEvent& event);
     void UpdateHighlight(tweak_control_t& tweak);
     void SetChangedFont(wxWindow* window, bool changed);
     void OnCheckBoxClick(wxCommandEvent& event);

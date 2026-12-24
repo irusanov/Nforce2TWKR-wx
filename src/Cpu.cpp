@@ -11,6 +11,8 @@
 Cpu::Cpu() {
     cpuInfo = cpu_info_t();
     fixedFid = false;
+    fidOpened = false;
+    driverFid = -1;
     fidControl = FidControl::Supported();
 
     // init() detects the nForce2 PLL device and builds the FSB/PLL table used by
@@ -55,6 +57,16 @@ void Cpu::RefreshPciFrequency() {
     cpuInfo.pciMul = (reg >> 8) & 255;
 }
 
+// Only set this while MobilDebug bit 4 is set, the MSRs of a locked CPU fault without it
+void Cpu::SetFidOpened(bool opened) {
+    fidOpened = opened;
+}
+
+// fidchg.sys can change a locked CPU and close its MSRs again, then only the driver knows the FID
+void Cpu::SetDriverFid(int fid) {
+    driverFid = fid >= 0 && fid < (int)COUNT_OF(fid_codes) ? fid : -1;
+}
+
 // Refresh frequency related parameters
 void Cpu::RefreshClockEstimate() {
     unsigned long eax = 0, edx = 0;
@@ -64,9 +76,14 @@ void Cpu::RefreshClockEstimate() {
     cpuInfo.fsbFromPll = pll.nforce2_fsb_read(0, &cpuInfo.pllActive, &confirmed);
 
     // Update current FID and VID
-    if (fidControl && Rdmsr(MSR_K7_FID_VID_STATUS, &eax, &edx)) {
+    bool openedFid = false;
+    if ((fidControl || fidOpened) && Rdmsr(MSR_K7_FID_VID_STATUS, &eax, &edx)) {
         cpuInfo.currVid = Utils::GetBits(edx, 0, 5);
         cpuInfo.currFid = Utils::GetBits(eax, 0, 5);
+        openedFid = fixedFid && fidOpened;
+    } else if (fixedFid && driverFid >= 0) {
+        cpuInfo.currFid = driverFid;
+        openedFid = true;
     }
 
     cpuInfo.fid = GetFID();
@@ -75,19 +92,22 @@ void Cpu::RefreshClockEstimate() {
     cpuInfo.multi = 0;
     // Do not infer the CPU ratio from a stale chipset PLL and then use
     // that ratio to "measure" the very same bus. Only read fixed K7s.
-    if (fixedFid && Rdmsr(MSR_K7_HWCR, &eax, &edx)) {
+    // HWCR keeps the startup ratio, the opened FID register or the driver has the current one.
+    if (openedFid) {
+        cpuInfo.multi = fid_codes[cpuInfo.currFid] / 10.0;
+    } else if (fixedFid && Rdmsr(MSR_K7_HWCR, &eax, &edx)) {
         cpuInfo.hwcrLow = eax;
         cpuInfo.multi = ClockEstimate::DesktopRatio(cpuInfo.model, eax);
     }
-    cpuInfo.usedHwcr = cpuInfo.multi > 0;
-    // A verified PLL and fixed desktop ratio give both clocks directly.
+    cpuInfo.usedHwcr = !openedFid && cpuInfo.multi > 0;
+    // A verified PLL and a ratio from a register give both clocks directly.
     // Avoid the 50 ms TSC sample, which can still reflect the boot rate.
-    if (confirmed && cpuInfo.usedHwcr) {
+    if (confirmed && cpuInfo.multi > 0) {
         cpuInfo.fsb = Nforce2Pll::TableFsb(cpuInfo.fsbFromPll);
         cpuInfo.frequency = cpuInfo.fsb * cpuInfo.multi;
     } else {
         cpuInfo.frequency = qpc.MeasureCPUFrequency();
-        if (!cpuInfo.usedHwcr)
+        if (cpuInfo.multi <= 0)
             cpuInfo.multi = ClockEstimate::Multiplier(cpuInfo.frequency, cpuInfo.fsbFromPll,
                                                        cpuInfo.fid, fixedFid);
         cpuInfo.fsb = confirmed ? Nforce2Pll::TableFsb(cpuInfo.fsbFromPll)
