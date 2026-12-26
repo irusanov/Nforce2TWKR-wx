@@ -3,7 +3,7 @@
 
 // Finds the SMI command port of an nForce2 board. The MCP has it at PM I/O base
 // + 2Eh and a scratch data register at + 2Fh. The BIOS picks the base: most
-// boards use 4400h, Gigabyte uses 1400h.
+// boards use 4400h, Gigabyte uses 1400h, the ASRock K7NF2-RAID (AMI BIOS) 4100h.
 // Include ols/OlsApiInitExt.h (or define the port functions) before this header.
 
 #include <string>
@@ -84,31 +84,39 @@ inline bool LooksLikeSmiPort(WORD port) {
     return true;
 }
 
-// Known ports, first match only, so at most one of them is written later
-inline WORD FromProbe() {
-    static const WORD ports[] = { 0x442E, 0x142E };
+inline bool IsNforce2() {
     DWORD id = 0;
+    return ReadPciConfigDwordEx(0, 0, &id) && id == 0x01E010DE;
+}
 
-    if (!ReadPciConfigDwordEx(0, 0, &id) || id != 0x01E010DE) return 0;
-    for (size_t i = 0; i < sizeof(ports) / sizeof(ports[0]); i++) {
+// Known ports, first match only, so at most one of them is written later
+inline WORD FromProbe(bool ami) {
+    static const WORD ports[] = { 0x412E, 0x442E, 0x142E };     // the first one is only known from AMI
+
+    if (!IsNforce2()) return 0;
+    for (size_t i = ami ? 0 : 1; i < sizeof(ports) / sizeof(ports[0]); i++) {
         if (LooksLikeSmiPort(ports[i])) return ports[i];
     }
     return 0;
 }
 
-inline WORD Find(Source& source) {
-    WORD port = FromAcpi();
+// acpiPort is the port from the ACPI table, 0 if there is none. Without the handler the command does
+// nothing on the Award BIOSes and on the only known nForce2 board with AMI (ASRock K7NF2-RAID). An AMI BIOS of
+// another chipset may use it for something else, so nothing is sent there.
+inline WORD Choose(WORD acpiPort, bool ami, Source& source) {
+    WORD port = acpiPort;
     source = Acpi;
     if (!port) {
-        port = FromProbe();
-        source = port ? Probe : NotFound;
+        port = FromProbe(ami);
+        source = Probe;
+    } else if (ami && !IsNforce2()) {
+        port = 0;
     }
+    if (!port) source = NotFound;
     return port;
 }
 
-// The handler only fits Award BIOSes. On an Award BIOS without it the command does nothing, but an
-// AMI BIOS may use the command for something else, so nothing is sent there. Windows keeps the BIOS
-// name in the registry, an unknown or missing name is not a reason to refuse (modified BIOSes).
+// Windows keeps the BIOS name in the registry, an unknown or missing name counts as Award (modified BIOSes).
 inline bool IsAmiName(const std::string& name) {
     return name.find("American Megatrends") != std::string::npos ||
            name.find("AMIBIOS") != std::string::npos || name.find("A M I") != std::string::npos;
@@ -123,6 +131,10 @@ inline bool IsAmiBios() {
     bool ok = RegQueryValueExA(key, "SystemBiosVersion", NULL, &type, (BYTE*)text, &size) == ERROR_SUCCESS;
     RegCloseKey(key);
     return ok && size <= sizeof(text) && IsAmiName(std::string(text, size));
+}
+
+inline WORD Find(Source& source, bool ami) {
+    return Choose(FromAcpi(), ami, source);
 }
 
 } // namespace SmiPort

@@ -393,7 +393,8 @@ void TweaksPanel::DetectFidSmi() {
     fidSmiChecked = true;
 
     SmiPort::Source source = SmiPort::NotFound;
-    fidSmiPort = SmiPort::IsAmiBios() ? 0 : SmiPort::Find(source);
+    bool ami = SmiPort::IsAmiBios();
+    fidSmiPort = SmiPort::Find(source, ami);
 
     // MCP LPC bridge PM base. Only documented for the first nForce, so it is logged but not used.
     DWORD lpc = FindPciDeviceById(0x10DE, 0x0060, 0), pmBase = 0;
@@ -403,7 +404,7 @@ void TweaksPanel::DetectFidSmi() {
     wxString line = wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") + " BIOS SMI ";
     AppendFidLog(line + (fidSmiPort ? wxString::Format("port: %04Xh (%s)", fidSmiPort,
                                                        source == SmiPort::Acpi ? "ACPI FADT" : "blind probe")
-                                    : wxString("port: not found")) +
+                                    : wxString(ami ? "port: not found or AMI BIOS without nForce2" : "port: not found")) +
                  ", LPC 10h=" + (pmBaseOk ? wxString::Format("%08lX", pmBase) : wxString("N/A")));
     if (!fidSmiPort) {
         return;
@@ -665,11 +666,11 @@ static wxString AttemptProblem(FidSmi::AttemptSupport support) {
 void TweaksPanel::DetectLockedSmi() {
     SmiPort::Source source = SmiPort::NotFound;
     bool ami = SmiPort::IsAmiBios();
-    WORD port = ami ? 0 : SmiPort::Find(source);
+    WORD port = SmiPort::Find(source, ami);
 
     // Logged before the first write to the port
     AppendFidLog(wxDateTime::Now().Format("%Y-%m-%d %H:%M:%S") + " locked CPU, BIOS SMI port " +
-                 (ami ? wxString("not used: AMI BIOS") :
+                 (ami && !port ? wxString("not found or AMI BIOS without nForce2") :
                   wxString::Format("%04Xh (%s)", port, SmiPort::SourceName(source))));
 
     FidSmi::AttemptSupport support = port ? FidSmi::CheckAttempt(port) : FidSmi::NoHandler;
